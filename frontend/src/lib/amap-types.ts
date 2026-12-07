@@ -32,6 +32,8 @@ export interface AMapOverlay {
 export interface AMapMarker extends AMapOverlay {
   setPosition(position: [number, number]): void;
   getPosition(): AMapPoint;
+  show(): void;
+  hide(): void;
 }
 
 export interface AMapGeolocationResult {

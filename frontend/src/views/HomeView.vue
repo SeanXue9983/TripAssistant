@@ -568,8 +568,13 @@ onMounted(() => {
   color: var(--blue);
 }
 
-.brand .icon-btn {
+/* 个人信息按钮推到右侧，齿轮紧随其后（与设计稿一致） */
+.brand .icon-btn:first-of-type {
   margin-left: auto;
+}
+
+.brand .icon-btn + .icon-btn {
+  margin-left: 0;
 }
 
 .plan-card {

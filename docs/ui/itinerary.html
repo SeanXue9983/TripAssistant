@@ -55,9 +55,22 @@ button{font-family:inherit;color:inherit}
 /* ---------- body ---------- */
 .body{flex:1 1 auto;display:flex;gap:8px;padding:8px;min-height:0;overflow:hidden}
 .col{background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:0;overflow:hidden;box-shadow:var(--shadow-sm)}
-.chat{flex:4 1 0;min-width:300px}
-.mid{flex:6 1 0;min-width:400px}
-.map{flex:0 1 45%;min-width:360px;position:relative;padding:0}
+.chat{flex:19 1 0;min-width:320px;transition:flex-basis .2s ease,min-width .2s ease,opacity .2s ease,border-width .2s ease,border-color .2s ease}
+.mid{flex:20 1 0;min-width:360px;transition:flex-basis .2s ease}
+.map{flex:28 1 0;min-width:360px;position:relative;padding:0;transition:min-width .2s ease}
+.body.chat-collapsed .chat{flex:0 0 0px;min-width:0;opacity:0;border-width:0;pointer-events:none}
+.chat-mini{position:fixed;left:16px;bottom:16px;z-index:60;width:320px;background:#fff;border:1px solid var(--line2);border-radius:14px;box-shadow:0 12px 30px -12px rgba(24,39,75,.35);overflow:hidden}
+.chat-mini-head{display:none;align-items:center;justify-content:space-between;padding:10px 12px 4px}
+.chat-mini:hover .chat-mini-head{display:flex}
+.chat-mini-title{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:800;color:var(--ink)}
+.mini-expand{border:0;background:transparent;color:#9aa4b2;cursor:pointer;padding:3px;border-radius:6px;display:grid;place-items:center}
+.mini-expand:hover{background:#f4f6fa;color:var(--blue)}
+.chat-mini-input{display:flex;align-items:center;gap:8px;margin:8px 10px 10px;background:#f5f7fa;border:1px solid var(--line2);border-radius:999px;padding:8px 8px 8px 12px}
+.mini-spark{color:#9aa4b2;flex:0 0 auto}
+.chat-mini-input input{flex:1 1 auto;min-width:0;border:0;background:transparent;outline:none;font-size:12.5px;color:var(--ink)}
+.chat-mini-input input::placeholder{color:var(--muted)}
+.mini-send{flex:0 0 auto;width:28px;height:28px;border:0;border-radius:50%;background:#e3e8f0;color:#7b8697;display:grid;place-items:center;cursor:pointer}
+.mini-send:hover{background:var(--blue);color:#fff}
 
 /* ---------- chat ---------- */
 .chat-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px 10px;flex:0 0 auto}
@@ -65,6 +78,9 @@ button{font-family:inherit;color:inherit}
 .ai-title .spark{color:var(--blue)}
 .mini-more{border:0;background:transparent;color:#9aa4b2;cursor:pointer;font-size:15px;letter-spacing:1px;padding:2px 5px;border-radius:6px}
 .mini-more:hover{background:#f4f6fa}
+.chat-head-actions{display:flex;align-items:center;gap:2px}
+.chat-collapse{border:0;background:transparent;color:#9aa4b2;cursor:pointer;padding:4px;border-radius:7px;display:grid;place-items:center;transition:.14s}
+.chat-collapse:hover{background:#f4f6fa;color:var(--blue)}
 .chat-scroll{flex:1 1 auto;overflow:auto;padding:0 15px 14px;display:flex;flex-direction:column;gap:12px}
 .msg{max-width:86%;font-size:13px;line-height:1.7}
 .msg.user{align-self:flex-end;background:var(--blue);color:#fff;padding:9px 13px;border-radius:14px 14px 3px 14px}
@@ -108,6 +124,17 @@ button{font-family:inherit;color:inherit}
 .ov-card.d2::before{background:var(--purple)}
 .ov-card h4{margin:0 0 6px;font-size:14px;font-weight:700;padding-left:8px}
 .ov-card p{margin:0;padding-left:8px;font-size:12.5px;line-height:1.7;color:#5b6472}
+.ov-card{cursor:pointer;transition:border-color .16s,box-shadow .16s,background .16s}
+.ov-card:hover{border-color:var(--blue)}
+.ov-card.d2:hover{border-color:var(--purple)}
+.ov-card:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+.ov-card .ov-hint{position:absolute;top:10px;right:12px;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--blue-d);background:var(--blue-soft);border:1px solid var(--blue-line);border-radius:999px;padding:1px 8px 1px 6px;opacity:0;transform:translateY(-2px);transition:opacity .16s,transform .16s;pointer-events:none}
+.ov-card.d2 .ov-hint{color:#6a3fd0;background:var(--purple-soft);border-color:#e3d8fb}
+.ov-card:hover .ov-hint{opacity:1;transform:none}
+.ov-card.sel{border-color:var(--blue);background:#f6f9ff;box-shadow:0 6px 18px -10px rgba(43,110,242,.55)}
+.ov-card.d2.sel{border-color:var(--purple);background:#f8f5ff;box-shadow:0 6px 18px -10px rgba(138,92,240,.55)}
+.ov-card.sel::before{width:6px}
+.ov-card.sel .ov-hint{opacity:1;transform:none}
 .ov-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:12px 0 22px}
 .stat{border:1px solid var(--line2);border-radius:10px;padding:10px 12px;background:#fbfcfe}
 .stat .k{font-size:11.5px;color:var(--muted)}
@@ -151,6 +178,12 @@ button{font-family:inherit;color:inherit}
 
 /* arrival card */
 .arrive{border:1px solid var(--line2);border-radius:12px;padding:14px 16px;margin-top:6px}
+.arrive.clickable{cursor:pointer;transition:border-color .16s,box-shadow .16s}
+.arrive.clickable:hover{border-color:var(--blue-line);box-shadow:0 4px 14px -8px rgba(24,39,75,.2)}
+.arrive-link{font-size:11.5px;font-weight:600;color:var(--blue-d)}
+.depart-card{display:flex;align-items:center;gap:10px;border:1px solid var(--line2);border-radius:11px;background:#fbfcfe;padding:10px 12px;margin-bottom:10px;cursor:pointer;transition:border-color .15s,background .15s}
+.depart-card:hover{border-color:var(--blue-line);background:var(--blue-soft)}
+.depart-ic{flex:0 0 auto;width:28px;height:28px;border-radius:8px;background:#eef1f6;color:var(--ink2);display:grid;place-items:center}
 .arrive-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
 .arrive-title{font-size:15px;font-weight:800}
 .arrive-hint{font-size:11.5px;color:var(--muted)}
@@ -208,8 +241,9 @@ button{font-family:inherit;color:inherit}
 .pin .pin-label{font-size:11px;fill:#3a4150;font-weight:600;paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}
 .pin .hit{fill:transparent}
 .map-canvas.show-d1 .pin-d2,.map-canvas.show-d2 .pin-d1{opacity:.4}
-.map-canvas.show-d1 .route-d2,.map-canvas.show-d2 .route-d1{opacity:.35}
-.route{transition:opacity .2s}
+.route{transition:opacity .25s;opacity:0}
+.map-canvas.routes-all .route{opacity:1}
+.map-canvas.show-d1 .route-d1,.map-canvas.show-d2 .route-d2{opacity:1}
 
 .ctrl{position:absolute;right:12px;background:rgba(255,255,255,.97);border:1px solid var(--line2);border-radius:10px;box-shadow:var(--shadow-sm);display:flex;flex-direction:column;overflow:hidden;z-index:5}
 .ctrl-2{bottom:20px}
@@ -338,7 +372,10 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
   <section class="col chat">
     <div class="chat-head">
       <span class="ai-title"><span class="spark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M12 3l1.7 4.6L18 9.3l-4.3 1.7L12 15.6l-1.7-4.6L6 9.3l4.3-1.7z" fill="currentColor"/><path d="M18.5 14l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" fill="currentColor"/></svg></span>AI小助手</span>
-      <button class="mini-more" type="button" aria-label="更多">···</button>
+      <div class="chat-head-actions">
+        <button class="mini-more" type="button" aria-label="更多">···</button>
+        <button class="chat-collapse" id="chatCollapseBtn" type="button" title="收起对话" aria-label="收起对话"><svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M11 6l-6 6 6 6M18 6l-6 6 6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
     </div>
     <div class="chat-scroll">
       <div class="msg user">第二天想轻松一点</div>
@@ -390,11 +427,13 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
       <div id="paneItin">
         <div id="overview">
           <h2 class="mid-h">总览</h2>
-          <div class="ov-card">
+          <div class="ov-card" data-ovday="1" role="button" tabindex="0">
+            <span class="ov-hint" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 21s6-5.4 6-10a6 6 0 10-12 0c0 4.6 6 10 6 10z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.1" stroke="currentColor" stroke-width="1.7"/></svg>本天路线</span>
             <h4>第 1 天 · 西湖环线与南山路</h4>
             <p>断桥残雪 → 平湖秋月茶楼 → 灵隐寺 → 雷峰塔 → 河坊街</p>
           </div>
-          <div class="ov-card d2">
+          <div class="ov-card d2" data-ovday="2" role="button" tabindex="0">
+            <span class="ov-hint" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M12 21s6-5.4 6-10a6 6 0 10-12 0c0 4.6 6 10 6 10z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.1" stroke="currentColor" stroke-width="1.7"/></svg>本天路线</span>
             <h4>第 2 天 · 运河晨雾与老街慢走</h4>
             <p>中国京杭大运河博物馆 → 小河直街 → 拱宸桥</p>
           </div>
@@ -402,16 +441,10 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
             <div class="stat"><div class="k">天气</div><div class="v" style="color:var(--blue-d)">多云 3~11℃</div></div>
             <div class="stat"><div class="k">预算</div><div class="v">¥873 / 人</div></div>
             <div class="stat"><div class="k">站点</div><div class="v">共 8 站</div></div>
-          </div>
-        </div>
-
-        <div id="dayList"></div>
-
-        <!-- Arrival -->
-        <div class="arrive">
+<div class="arrive clickable" role="button" tabindex="0">
           <div class="arrive-head">
             <div class="arrive-title">如何从苏州到杭州</div>
-            <div class="arrive-hint">设置出发地后自动给出</div>
+            <span class="arrive-link">点击显示自驾路线</span>
           </div>
           <div class="arrive-stats">
             <div class="as-item"><div class="num">约 1 小时 58 分</div><div class="lbl">自驾用时</div></div>
@@ -421,11 +454,13 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
           <div class="arrive-note">以高速为主，收费路段约 134 公里。</div>
         </div>
 
-        <div class="arrive-empty">
-          <div class="ae-cap">示例：尚未设置出发地时</div>
-          <p>设置出发地后，自动给出自驾用时、里程和过路费。</p>
-          <button class="link-btn demo" type="button">设置出发地</button>
+          </div>
         </div>
+
+        <div id="dayList"></div>
+
+        <!-- Arrival -->
+        
       </div>
 
       <!-- weather + budget pane -->
@@ -477,13 +512,12 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
 
       <div class="map-second">
         <div class="seg day" id="mapDaySeg">
-          <button class="on" data-day="1" type="button">第 1 天</button>
+          <button data-day="1" type="button">第 1 天</button>
           <button data-day="2" type="button">第 2 天</button>
         </div>
         <div class="seg mode" id="mapModeSeg">
-          <button class="on" data-mode="walk" type="button">步行</button>
-          <button data-mode="bus" type="button">公交</button>
-          <button data-mode="drive" type="button">驾车</button>
+          <button class="on" data-rmode="markers" type="button">只看标记</button>
+          <button data-rmode="routes" type="button">驾车路线</button>
         </div>
       </div>
     </div>
@@ -571,6 +605,18 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
 
     <div class="map-attr">
       <span class="gaode"><span class="gpin"></span>高德地图</span>
+    </div>
+
+    <div class="chat-mini" id="chatMini">
+      <div class="chat-mini-head">
+        <span class="chat-mini-title">✦ AI助手</span>
+        <button class="mini-expand" type="button" title="展开对话" aria-label="展开对话"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M15 4h5v5M20 4l-6 6M9 20H4v-5M4 20l6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      </div>
+      <div class="chat-mini-input">
+        <span class="mini-spark">✦</span>
+        <input type="text" placeholder="任何旅游相关的问题都可以问我哦" aria-label="向 AI 助手提问">
+        <button class="mini-send" type="button" aria-label="发送"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M4 12l16-8-6 16-3.2-6.2z" fill="currentColor"/></svg></button>
+      </div>
     </div>
   </section>
 </div>
@@ -731,7 +777,7 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
       html += '<div class="day-block '+(i%2===0?'d1':'d2')+'" id="day'+(i+1)+'">'
         + '<div class="db-head"><div><div class="db-date">'+esc(d.date)+'</div><div class="db-title">'+esc(d.title)+'</div></div>'
         + '<div class="db-actions"><button class="db-act demo" type="button">顺序优化</button><button class="db-act danger demo" type="button">删除这一天</button></div></div>'
-        + '<div class="timeline" id="tl-day'+(i+1)+'">'+timelineHTML(i)+'</div>'
+        + '<div class="timeline" id="tl-day'+(i+1)+'">'+(i===0?'<div class="depart-card"><span class="depart-ic">🚗</span><span class="depart-body">从<b>苏州</b>出发 · 前往<b>杭州</b></span><span class="depart-act">显示自驾路线</span></div>':'')+timelineHTML(i)+'</div>'
         + '</div>';
     });
     wrap.innerHTML = html;
@@ -755,11 +801,36 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
 
   /* ---------- day tabs: scroll + highlight map (delegated) ---------- */
   var mapCanvas=$('#mapCanvas');
-  function setActiveDay(d){
-    d = parseInt(d, 10);
-    mapCanvas.classList.remove('show-d1','show-d2');
-    if(d===1 || d===2) mapCanvas.classList.add('show-d'+d);
+  var mapSvg=mapCanvas.querySelector('svg');
+  var DEFAULT_VB='0 0 440 1000';
+  var DAY_VB={1:'42 338 283 340', 2:'113 0 283 340'};
+  var selectedDay=null;        // 1 | 2 | null：总览/某天聚焦
+  var routeMode='markers';     // 'markers'（只看标记）| 'routes'（驾车路线）
+
+  function applyMapState(){
+    mapCanvas.classList.remove('show-d1','show-d2','routes-all');
+    $$('.ov-card').forEach(function(c){
+      c.classList.toggle('sel', selectedDay!==null && parseInt(c.getAttribute('data-ovday'),10)===selectedDay);
+    });
+    $$('#mapDaySeg button').forEach(function(b){
+      b.classList.toggle('on', parseInt(b.getAttribute('data-day'),10)===selectedDay);
+    });
+    $$('#mapModeSeg button').forEach(function(b){
+      b.classList.toggle('on', selectedDay===null && b.getAttribute('data-rmode')===routeMode);
+    });
+    if(selectedDay===1 || selectedDay===2){
+      mapCanvas.classList.add('show-d'+selectedDay);
+      mapSvg.setAttribute('viewBox', DAY_VB[selectedDay]||DEFAULT_VB);
+    }else{
+      if(routeMode==='routes') mapCanvas.classList.add('routes-all');
+      mapSvg.setAttribute('viewBox', DEFAULT_VB);
+    }
   }
+  function selectDay(day){ selectedDay=day; applyMapState(); }
+  function clearDay(){ selectedDay=null; applyMapState(); }
+  function toggleDay(day){ if(selectedDay===day) clearDay(); else selectDay(day); }
+  function setRouteMode(mode){ routeMode=mode; selectedDay=null; applyMapState(); }
+
   $('#dayTabs').addEventListener('click', function(e){
     var add = e.target.closest('.dtab-add');
     if(add){ toast('新增一天：演示占位'); return; }
@@ -771,29 +842,35 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
     var scroll = $('#midScroll');
     if(tgt === 'overview'){
       scroll.scrollTo({top:0, behavior:'smooth'});
-      mapCanvas.classList.remove('show-d1','show-d2');
+      clearDay();
     } else {
       var el = document.getElementById(tgt);
       if(el){ scroll.scrollTo({top: el.offsetTop - 8, behavior:'smooth'}); }
-      setActiveDay(parseInt(tgt.replace('day',''),10));
+      var d = parseInt(tgt.replace('day',''),10);
+      if(!isNaN(d)) selectDay(d);
     }
   });
 
   /* ---------- map day / mode segment ---------- */
   $$('#mapDaySeg button').forEach(function(b){
-    b.addEventListener('click', function(){
-      $$('#mapDaySeg button').forEach(function(x){x.classList.remove('on');});
-      b.classList.add('on');
-      setActiveDay(b.getAttribute('data-day'));
-    });
+    b.addEventListener('click', function(){ toggleDay(parseInt(b.getAttribute('data-day'),10)); });
   });
   $$('#mapModeSeg button').forEach(function(b){
-    b.addEventListener('click', function(){
-      $$('#mapModeSeg button').forEach(function(x){x.classList.remove('on');});
-      b.classList.add('on');
-      toast('路线出行方式：'+b.textContent.trim()+'（演示）');
+    b.addEventListener('click', function(){ setRouteMode(b.getAttribute('data-rmode')); });
+  });
+
+  /* ---------- overview cards ↔ map linkage ---------- */
+  $$('.ov-card').forEach(function(c){
+    c.addEventListener('click', function(){
+      var d = parseInt(c.getAttribute('data-ovday'),10);
+      if(!isNaN(d)) toggleDay(d);
+    });
+    c.addEventListener('keydown', function(e){
+      if(e.key==='Enter' || e.key===' '){ e.preventDefault(); c.click(); }
     });
   });
+
+  applyMapState();
 
   /* ---------- place card + pins ---------- */
   var placeCard=$('#placeCard');
@@ -853,6 +930,17 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
   $('#doneBtn').addEventListener('click', function(){ toast('已保存行程（演示）'); });
   $('#sendBtn').addEventListener('click', function(){ var v=$('#chatInput').value.trim(); toast(v?('已发送：'+v+'（演示）'):'请输入内容'); if(v) $('#chatInput').value=''; });
   $('#chatInput').addEventListener('keydown', function(e){ if(e.key==='Enter'){ $('#sendBtn').click(); } });
+
+  /* ---------- collapse / expand AI panel ---------- */
+  var bodyEl = document.querySelector('.body');
+  var collapseBtn = $('#chatCollapseBtn');
+  if(collapseBtn){ collapseBtn.addEventListener('click', function(){ bodyEl.classList.add('chat-collapsed'); }); }
+var chatMini = $('#chatMini');
+if(chatMini){
+  chatMini.addEventListener('click', function(){ bodyEl.classList.remove('chat-collapsed'); });
+  var miniInput = chatMini.querySelector('input');
+  miniInput.addEventListener('keydown', function(e){ if(e.key==='Enter' && miniInput.value.trim()){ bodyEl.classList.remove('chat-collapsed'); toast('已展开对话（演示）'); miniInput.value=''; } });
+}
 
   /* ---------- edit station modal ---------- */
   var editMask = $('#editMask'), editModal = $('#editModal');

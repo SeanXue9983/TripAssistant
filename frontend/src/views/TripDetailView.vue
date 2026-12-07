@@ -4,7 +4,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { AMapMap, AMapMarker, AMapNamespace, AMapOverlay } from '@/lib/amap-types';
 import type { Destination, LngLat, Place, PlaceCategory, RouteLeg, Schedule, Stop, Trip, WeatherForecast } from '@trip/contract';
-import { ApiError, api, messageOf } from '@/lib/api';
+import { ApiError, api, messageOf, type PlaceCategoryId } from '@/lib/api';
 import { formatDate, addDays, clockLabel, distanceLabel, durationLabel, scheduleDays, scheduleLabel, shortDate, toDate, weekdayLabel, yuan } from '@/lib/format';
 import { openSettings } from '@/lib/app-config';
 import { showToast } from '@/lib/toast';
@@ -29,7 +29,7 @@ const arrival = ref<RouteLeg | null>(null);
 const arrivalState = ref<'loading' | 'ready' | 'no-origin' | 'error'>('loading');
 
 const DAY_COLORS = ['#2b6ef2', '#8a5cf0', '#0ea5a4', '#e5920f', '#d8437d', '#5b8def', '#7c9a1e'];
-const dayColor = (index: number) => DAY_COLORS[index % DAY_COLORS.length];
+const dayColor = (index: number) => DAY_COLORS[index % DAY_COLORS.length] ?? '#2b6ef2';
 const KIND_LABELS: Record<string, string> = { sight: '景点', meal: '美食', lodging: '酒店', shopping: '购物', transport: '交通' };
 const KIND_OF_CATEGORY: Record<string, Stop['kind']> = { sight: 'sight', meal: 'meal', lodging: 'lodging', shopping: 'shopping', transport: 'transport' };
 const labelOfPlace = (place: Place) => KIND_LABELS[KIND_OF_CATEGORY[place.category] ?? ''] ?? '地点';
@@ -44,6 +44,7 @@ async function load(): Promise<void> {
     if (map && amap) drawStops();
     void loadWeather();
     void loadArrival();
+    schedulePrefetch();
   } catch (reason) {
     state.value = 'error';
     errorText.value = messageOf(reason);
@@ -223,6 +224,25 @@ interface ChatMessage {
   undone?: boolean;
 }
 const chatMessages = ref<ChatMessage[]>([]);
+/** 收起对话：左栏变成左下角的悬浮气泡，详情和地图扩大。 */
+const chatCollapsed = ref(false);
+const miniText = ref('');
+
+/** 展开完整对话区；mini 框里已输入的文字带过去。 */
+function expandChat(): void {
+  if (!chatCollapsed.value) return;
+  chatCollapsed.value = false;
+  chatInput.value = miniText.value;
+  miniText.value = '';
+}
+
+/** 在悬浮输入框里回车/点发送：展开对话区并把这句话发给 AI。 */
+async function sendFromMini(): Promise<void> {
+  const text = miniText.value.trim();
+  miniText.value = '';
+  chatCollapsed.value = false;
+  if (text) await sendChat(text);
+}
 const chatInput = ref('');
 const chatTyping = ref(false);
 const chatScroll = ref<HTMLElement | null>(null);
@@ -611,8 +631,63 @@ const view = ref<InstanceType<typeof MapView> | null>(null);
 let amap: AMapNamespace | null = null;
 let map: AMapMap | null = null;
 const stopMarkers: AMapMarker[] = [];
+/** 标记所属的天，和 stopMarkers 一一对应，用于按天显隐。 */
+const markerDays: number[] = [];
 const routeLines: AMapOverlay[] = [];
-const drawingMode = ref<'none' | 'drive'>('none');
+const drawingMode = ref<'none' | 'drive' | 'day'>('none');
+const routeDay = ref<number | null>(null);
+
+// 路线缓存：按坐标对记忆驾车路线，切换天/模式时秒出，不用重新请求
+const routeCache = new Map<string, RouteLeg>();
+const routeInflight = new Map<string, Promise<RouteLeg | undefined>>();
+
+function routeKey(from: LngLat, to: LngLat): string {
+  return `drive|${from.lng.toFixed(6)},${from.lat.toFixed(6)}|${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
+}
+
+function cachedDriveRoute(from: LngLat, to: LngLat): Promise<RouteLeg | undefined> {
+  const key = routeKey(from, to);
+  const hit = routeCache.get(key);
+  if (hit) return Promise.resolve(hit);
+  const inflight = routeInflight.get(key);
+  if (inflight) return inflight;
+  const tripValue = trip.value;
+  if (!tripValue) return Promise.resolve(undefined);
+  const request = api
+    .route('drive', from, to, cityCode(tripValue))
+    .then(({ route: leg }) => {
+      routeCache.set(key, leg);
+      return leg;
+    })
+    .catch(() => undefined)
+    .finally(() => routeInflight.delete(key));
+  routeInflight.set(key, request);
+  return request;
+}
+
+let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
+let prefetching = false;
+
+/** 行程稳定 1.5 秒后，把各天的路线段都预先算好存进缓存。 */
+function schedulePrefetch(): void {
+  clearTimeout(prefetchTimer);
+  prefetchTimer = setTimeout(() => void prefetchRoutes(), 1500);
+}
+
+async function prefetchRoutes(): Promise<void> {
+  if (!trip.value || prefetching) return;
+  prefetching = true;
+  try {
+    const total = trip.value.days.length;
+    for (let dayIndex = 0; dayIndex < total; dayIndex += 1) {
+      for (const [from, to] of dayLegs(dayIndex)) {
+        await cachedDriveRoute(from, to);
+      }
+    }
+  } finally {
+    prefetching = false;
+  }
+}
 
 function onMapReady(mapInstance: AMapMap, ns: AMapNamespace): void {
   map = mapInstance;
@@ -624,6 +699,7 @@ function drawStops(): void {
   if (!map || !amap || !trip.value) return;
   for (const marker of stopMarkers) map.remove(marker);
   stopMarkers.length = 0;
+  markerDays.length = 0;
   let numbered = 0;
   trip.value.days.forEach((day, dayIndex) => {
     day.stops.forEach((stop) => {
@@ -640,9 +716,25 @@ function drawStops(): void {
       });
       map!.add(marker);
       stopMarkers.push(marker);
+      markerDays.push(dayIndex);
     });
   });
-  if (stopMarkers.length > 0 && drawingMode.value === 'none') view.value?.fit(stopMarkers, 15);
+  const visibleDay = drawingMode.value === 'day' ? routeDay.value : null;
+  setMarkersForDay(visibleDay);
+  if (drawingMode.value !== 'drive') fitMarkers(visibleDay);
+}
+
+/** 按天显隐标记；传 null 显示全部。 */
+function setMarkersForDay(dayIndex: number | null): void {
+  stopMarkers.forEach((marker, index) => {
+    if (dayIndex === null || markerDays[index] === dayIndex) marker.show();
+    else marker.hide();
+  });
+}
+
+function fitMarkers(dayIndex: number | null): void {
+  const visible = stopMarkers.filter((_, index) => dayIndex === null || markerDays[index] === dayIndex);
+  if (visible.length > 0) view.value?.fit(visible, dayIndex === null ? 15 : 14);
 }
 
 function scrollToStop(dayIndex: number, stopId: string): void {
@@ -653,49 +745,185 @@ function scrollToStop(dayIndex: number, stopId: string): void {
   });
 }
 
-async function drawRoutes(): Promise<void> {
-  if (!map || !amap || !trip.value) return;
-  const tripValue = trip.value;
-  clearRoutes();
-  drawingMode.value = 'drive';
-  const origin = tripValue.origin?.location;
-  const points = tripValue.days.flatMap((day) => day.stops.filter((stop) => stop.location).map((stop) => stop.location!));
+/** 某一天的驾车路线段：当天站点首尾相接，第 1 天再补上出发地到第一站。 */
+function dayLegs(dayIndex: number): Array<[LngLat, LngLat]> {
+  const day = trip.value?.days[dayIndex];
+  if (!day) return [];
+  const points = day.stops.filter((stop) => stop.location).map((stop) => stop.location!);
   const legs: Array<[LngLat, LngLat]> = [];
-  const firstPoint = points.at(0);
-  if (origin && firstPoint) legs.push([origin, firstPoint]);
+  if (dayIndex === 0) {
+    const origin = trip.value?.origin?.location;
+    const first = points.at(0);
+    if (origin && first) legs.push([origin, first]);
+  }
   for (let index = 0; index < points.length - 1; index += 1) {
     const from = points[index];
     const to = points[index + 1];
     if (from && to) legs.push([from, to]);
   }
-  const color = dayColor(0);
+  return legs;
+}
+
+async function drawLegs(legs: Array<[LngLat, LngLat]>, color: string): Promise<void> {
+  if (!map || !amap) return;
   for (const [from, to] of legs) {
-    try {
-      const { route: leg } = await api.route('drive', from, to, cityCode(tripValue));
-      const line = new amap!.Polyline({
-        path: leg.polyline.map((point) => [point.lng, point.lat]),
-        strokeColor: color,
-        strokeWeight: 4,
-        strokeOpacity: 0.9,
-        showDir: true,
-      });
-      map.add(line);
-      routeLines.push(line);
-    } catch {
-      // 个别段算不出来就跳过，不影响其他段
-    }
+    const leg = await cachedDriveRoute(from, to);
+    if (!leg || !map) continue;
+    const line = new amap.Polyline({
+      path: leg.polyline.map((point) => [point.lng, point.lat]),
+      strokeColor: color,
+      strokeWeight: 4,
+      strokeOpacity: 0.9,
+      showDir: true,
+    });
+    map.add(line);
+    routeLines.push(line);
   }
-  if (routeLines.length > 0) view.value?.fit([...routeLines, ...stopMarkers], 14);
+}
+
+function setRouteMode(mode: 'none' | 'drive' | 'day', dayIndex: number | null): void {
+  drawingMode.value = mode;
+  routeDay.value = mode === 'day' ? dayIndex : null;
+  setMarkersForDay(mode === 'day' ? dayIndex : null);
 }
 
 function clearRoutes(): void {
   if (!map) return;
   for (const line of routeLines) map.remove(line);
   routeLines.length = 0;
-  drawingMode.value = 'none';
+  setRouteMode('none', null);
 }
 
-// 行程内容变了就重画标记；画好的路线作废
+// ---------- 地图分类页签：常驻显示，围绕目的地搜这类地点 ----------
+const CATEGORIES: Array<{ id: 'sight' | 'meal' | 'lodging' | 'shopping' | 'airport' | 'trainStation'; label: string }> = [
+  { id: 'sight', label: '景点' },
+  { id: 'lodging', label: '酒店' },
+  { id: 'meal', label: '美食' },
+  { id: 'shopping', label: '购物' },
+  { id: 'airport', label: '机场' },
+  { id: 'trainStation', label: '火车站' },
+];
+const CATEGORY_COLORS: Record<string, string> = {
+  sight: '#2fae7a',
+  meal: '#f5893d',
+  lodging: '#2b6ef2',
+  shopping: '#e866a6',
+  transport: '#7a64f8',
+  other: '#6b7482',
+};
+const activeCategory = ref<'sight' | 'meal' | 'lodging' | 'shopping' | 'airport' | 'trainStation' | null>(null);
+const loadingPlaces = ref(false);
+const poiMarkers: AMapMarker[] = [];
+
+function clearPoiMarkers(): void {
+  if (!map) return;
+  for (const marker of poiMarkers) map.remove(marker);
+  poiMarkers.length = 0;
+}
+
+async function pickCategory(category: 'sight' | 'meal' | 'lodging' | 'shopping' | 'airport' | 'trainStation' | null): Promise<void> {
+  if (!map || !amap || !trip.value) return;
+  if (category === null || activeCategory.value === category) {
+    activeCategory.value = null;
+    clearPoiMarkers();
+    return;
+  }
+  activeCategory.value = category;
+  clearPoiMarkers();
+  loadingPlaces.value = true;
+  try {
+    const page = await api.searchPlaces({ category, center: trip.value.destination.location, radiusMeters: 8000, pageSize: 15 });
+    const color = CATEGORY_COLORS[category] ?? CATEGORY_COLORS.other;
+    for (const place of page.places) {
+      const marker = new amap.Marker({
+        position: [place.location.lng, place.location.lat],
+        anchor: 'center',
+        zIndex: 30,
+        content: `<div class="poi-marker"><span class="dot" style="background:${color}"></span><span class="name">${place.name}</span></div>`,
+      });
+      marker.on('click', () => showToast(place.name));
+      map.add(marker);
+      poiMarkers.push(marker);
+    }
+    if (poiMarkers.length === 0) showToast('附近没有找到这类地点，挪一挪地图再试');
+  } catch (reason) {
+    showToast(messageOf(reason));
+  } finally {
+    loadingPlaces.value = false;
+  }
+}
+
+function pickFavorite(): void {
+  showToast('收藏功能在后续版本提供');
+}
+
+/** 总览的“如何到达”和第 1 天的出发卡片共用：在地图上画出出发地到目的地的自驾路线。 */
+async function toggleArrivalRoute(): Promise<void> {
+  const tripValue = trip.value;
+  const origin = tripValue?.origin;
+  if (!map || !amap || !tripValue || !origin) return;
+  if (drawingMode.value === 'day' && routeDay.value === -1) {
+    clearRoutes();
+    setMarkersForDay(null);
+    fitMarkers(null);
+    return;
+  }
+  clearRoutes();
+  drawingMode.value = 'day';
+  routeDay.value = -1;
+  setMarkersForDay(0); // 路线开往第 1 天，只保留第 1 天的标记
+  try {
+    // “如何到达”已经算过这条路线，直接复用；还没算好就从缓存/现算拿
+    let leg: RouteLeg | undefined = arrival.value ?? undefined;
+    if (!leg) {
+      leg = (await cachedDriveRoute(origin.location, tripValue.destination.location)) ?? undefined;
+    }
+    if (!leg) {
+      clearRoutes();
+      showToast('路线暂时算不出来，稍后再试');
+      return;
+    }
+    const line = new amap.Polyline({
+      path: leg.polyline.map((point) => [point.lng, point.lat]),
+      strokeColor: '#5b6472',
+      strokeWeight: 4,
+      strokeOpacity: 0.9,
+      showDir: true,
+    });
+    map.add(line);
+    routeLines.push(line);
+    view.value?.fit([line, ...stopMarkers.filter((_, index) => markerDays[index] === 0)], 14);
+    showToast('已显示出发地到目的地的自驾路线');
+  } catch (reason) {
+    clearRoutes();
+    showToast(messageOf(reason));
+  }
+}
+
+/** 总览点某一天：地图只看这一天（标记 + 驾车路线）；再点一次取消。 */
+async function showDayRoute(dayIndex: number): Promise<void> {
+  if (!map || !amap || !trip.value) return;
+  clearRoutes();
+  setRouteMode('day', dayIndex);
+  const legs = dayLegs(dayIndex);
+  if (legs.length === 0) {
+    fitMarkers(dayIndex);
+    return;
+  }
+  await drawLegs(legs, dayColor(dayIndex));
+  fitMarkers(dayIndex);
+}
+
+function toggleDayRoute(dayIndex: number): void {
+  if (drawingMode.value === 'day' && routeDay.value === dayIndex) {
+    clearRoutes();
+    fitMarkers(null);
+    return;
+  }
+  void showDayRoute(dayIndex);
+}
+
+// 行程内容变了就重画标记；画好的路线作废，并安排重新预取（缓存按坐标记忆，没变的段不会重复请求）
 watch(
   trip,
   () => {
@@ -704,6 +932,7 @@ watch(
       clearRoutes();
       drawStops();
     }
+    schedulePrefetch();
   },
   { deep: true },
 );
@@ -760,11 +989,14 @@ onMounted(load);
         </div>
       </header>
 
-      <div class="body">
-        <section class="col chat">
+      <div class="body" :class="{ 'chat-collapsed': chatCollapsed }">
+        <section class="col chat" :class="{ collapsed: chatCollapsed }">
           <div class="chat-head">
             <span class="ai-title"><AppIcon name="spark" :size="16" class="spark" />AI小助手</span>
             <span v-if="chatTyping" class="chat-busy">改行程中，自动保存先暂停</span>
+            <button class="chat-collapse" type="button" title="收起对话" aria-label="收起对话" @click="chatCollapsed = true">
+              <AppIcon name="chevronsLeft" :size="18" />
+            </button>
           </div>
           <div ref="chatScroll" class="chat-scroll">
             <div v-if="chatMessages.length === 0 && !chatTyping" class="chat-placeholder">
@@ -823,8 +1055,8 @@ onMounted(load);
           </div>
 
           <div v-if="midTab === 'itin'" class="day-tabs">
-            <button class="dtab" :class="{ active: activeDay === 0 }" type="button" @click="activeDay = 0">总览</button>
-            <button v-for="(day, index) in trip.days" :key="index" class="dtab" :class="{ active: activeDay === index + 1 }" type="button" @click="activeDay = index + 1">
+            <button class="dtab" :class="{ active: activeDay === 0 }" type="button" @click="activeDay = 0; clearRoutes()">总览</button>
+            <button v-for="(day, index) in trip.days" :key="index" class="dtab" :class="{ active: activeDay === index + 1 }" type="button" @click="activeDay = index + 1; showDayRoute(index)">
               第 {{ index + 1 }} 天
             </button>
             <button class="dtab-add" type="button" aria-label="新增一天" @click="addDay()"><AppIcon name="plus" :size="14" /></button>
@@ -834,7 +1066,20 @@ onMounted(load);
             <div v-if="midTab === 'itin'">
               <template v-if="activeDay === 0">
                 <h2 class="mid-h">总览</h2>
-                <div v-for="(day, index) in trip.days" :key="index" class="ov-card" :style="{ '--accent': dayColor(index) }">
+                <div
+                  v-for="(day, index) in trip.days"
+                  :key="index"
+                  class="ov-card"
+                  :class="{ sel: drawingMode === 'day' && routeDay === index }"
+                  :style="{ '--accent': dayColor(index) }"
+                  role="button"
+                  tabindex="0"
+                  :aria-pressed="drawingMode === 'day' && routeDay === index"
+                  :title="drawingMode === 'day' && routeDay === index ? '再点一次取消，恢复全部标记' : '点击在地图上查看当天路线'"
+                  @click="toggleDayRoute(index)"
+                  @keydown.enter="toggleDayRoute(index)"
+                >
+                  <span class="ov-hint" aria-hidden="true"><AppIcon name="pin" :size="12" /></span>
                   <h4>第 {{ index + 1 }} 天{{ day.title ? ` · ${day.title}` : '' }}</h4>
                   <p>{{ day.stops.map((stop) => stop.name).join(' → ') || '这一天还没有安排' }}</p>
                 </div>
@@ -854,6 +1099,53 @@ onMounted(load);
                     <div class="v">共 {{ stopCount }} 站</div>
                   </div>
                 </div>
+
+                <div v-if="arrivalState === 'loading'" class="arrive">
+                  <div class="arrive-head">
+                    <div class="arrive-title">{{ trip.origin ? `如何从${trip.origin.name}到${trip.destination.name}` : '如何到达' }}</div>
+                    <div class="arrive-hint">设置出发地后自动给出</div>
+                  </div>
+                  <div class="wx-note"><span class="mini-spin" aria-hidden="true"></span>正在计算自驾路线…</div>
+                </div>
+                <div v-else-if="arrivalState === 'no-origin'" class="arrive">
+                  <div class="arrive-head">
+                    <div class="arrive-title">如何到达</div>
+                    <div class="arrive-hint">设置出发地后自动给出</div>
+                  </div>
+                  <div class="arrive-empty">
+                    <p>在首页设置出发地后，这里会自动给出自驾用时、里程和过路费。</p>
+                    <button ref="originAnchor" class="btn-outline" type="button" @click="originPopOpen = !originPopOpen">设置出发地</button>
+                  </div>
+                </div>
+                <div v-else-if="trip.origin && arrivalState === 'ready' && arrival"
+                  class="arrive clickable"
+                  role="button"
+                  tabindex="0"
+                  :aria-pressed="drawingMode === 'day' && routeDay === -1"
+                  :title="drawingMode === 'day' && routeDay === -1 ? '再点一次隐藏自驾路线' : '点击在地图上显示自驾路线'"
+                  @click="toggleArrivalRoute()"
+                  @keydown.enter="toggleArrivalRoute()"
+                >
+                  <div class="arrive-head">
+                    <div class="arrive-title">{{ `如何从${trip.origin.name}到${trip.destination.name}` }}</div>
+                    <span class="arrive-link" :class="{ on: drawingMode === 'day' && routeDay === -1 }">{{ drawingMode === 'day' && routeDay === -1 ? '点击隐藏路线' : '点击显示自驾路线' }}</span>
+                  </div>
+                  <div class="arrive-stats">
+                    <div class="as-item"><div class="num">{{ durationLabel(arrival.durationSeconds) }}</div><div class="lbl">自驾用时</div></div>
+                    <div class="as-item"><div class="num">{{ distanceLabel(arrival.distanceMeters) }}</div><div class="lbl">里程</div></div>
+                    <div class="as-item"><div class="num">{{ arrival.tolls !== undefined ? `约 ${yuan(arrival.tolls)}` : '—' }}</div><div class="lbl">过路费</div></div>
+                  </div>
+                  <div v-if="arrival.tollRoadMeters" class="arrive-note">以高速为主，收费路段约 {{ distanceLabel(arrival.tollRoadMeters) }}。</div>
+                </div>
+                <div v-else-if="trip.origin && arrivalState === 'error'" class="arrive">
+                  <div class="arrive-head">
+                    <div class="arrive-title">{{ `如何从${trip.origin.name}到${trip.destination.name}` }}</div>
+                  </div>
+                  <div class="wx-note">
+                    路线暂时算不出来，稍后再试
+                    <button class="btn" type="button" @click="loadArrival()">重试</button>
+                  </div>
+                </div>
               </template>
 
               <div v-else-if="activeBlock" class="day-block" :style="{ '--pin': dayColor(activeBlock.index) }">
@@ -870,6 +1162,11 @@ onMounted(load);
                   </div>
                 </div>
                 <div v-if="activeBlock.day.summary" class="day-summary">{{ activeBlock.day.summary }}</div>
+                <div v-if="activeBlock.index === 0 && trip.origin" class="depart-card" :class="{ on: drawingMode === 'day' && routeDay === -1 }" role="button" tabindex="0" :aria-pressed="drawingMode === 'day' && routeDay === -1" @click="toggleArrivalRoute()" @keydown.enter="toggleArrivalRoute()">
+                  <span class="depart-ic"><AppIcon name="car" :size="16" /></span>
+                  <span class="depart-body">从<b>{{ trip.origin.name }}</b>出发 · 前往<b>{{ trip.destination.name }}</b></span>
+                  <span class="depart-act">{{ drawingMode === 'day' && routeDay === -1 ? '隐藏自驾路线' : '显示自驾路线' }}</span>
+                </div>
                 <div v-if="activeBlock.day.stops.length === 0" class="day-empty">
                   <p>这一天还没有安排</p>
                   <button class="btn-outline" type="button" @click="openAddPanel(activeBlock.index)">添加站点</button>
@@ -923,30 +1220,6 @@ onMounted(load);
 
                 <button class="add-stop" type="button" @click="openAddPanel(activeBlock.index)"><AppIcon name="plus" :size="13" />添加站点</button>
               </div>
-
-              <div class="arrive">
-                <div class="arrive-head">
-                  <div class="arrive-title">{{ trip.origin ? `如何从${trip.origin.name}到${trip.destination.name}` : '如何到达' }}</div>
-                  <div class="arrive-hint">设置出发地后自动给出</div>
-                </div>
-                <div v-if="arrivalState === 'loading'" class="wx-note"><span class="mini-spin" aria-hidden="true"></span>正在计算自驾路线…</div>
-                <div v-else-if="arrivalState === 'no-origin'" class="arrive-empty">
-                  <p>在首页设置出发地后，这里会自动给出自驾用时、里程和过路费。</p>
-                  <button ref="originAnchor" class="btn-outline" type="button" @click="originPopOpen = !originPopOpen">设置出发地</button>
-                </div>
-                <div v-else-if="arrivalState === 'error'" class="wx-note">
-                  路线暂时算不出来，稍后再试
-                  <button class="btn" type="button" @click="loadArrival()">重试</button>
-                </div>
-                <template v-else-if="arrival">
-                  <div class="arrive-stats">
-                    <div class="as-item"><div class="num">{{ durationLabel(arrival.durationSeconds) }}</div><div class="lbl">自驾用时</div></div>
-                    <div class="as-item"><div class="num">{{ distanceLabel(arrival.distanceMeters) }}</div><div class="lbl">里程</div></div>
-                    <div class="as-item"><div class="num">{{ arrival.tolls !== undefined ? `约 ${yuan(arrival.tolls)}` : '—' }}</div><div class="lbl">过路费</div></div>
-                  </div>
-                  <div v-if="arrival.tollRoadMeters" class="arrive-note">以高速为主，收费路段约 {{ distanceLabel(arrival.tollRoadMeters) }}。</div>
-                </template>
-              </div>
             </div>
 
             <div v-else>
@@ -987,11 +1260,18 @@ onMounted(load);
 
         <section class="col map">
           <MapView ref="view" :center="[trip.destination.location.lng, trip.destination.location.lat]" :zoom="12" @ready="onMapReady">
-            <div class="map-second">
-              <div class="seg mode">
-                <button :class="{ on: drawingMode === 'none' }" type="button" @click="clearRoutes()">只看标记</button>
-                <button :class="{ on: drawingMode === 'drive' }" type="button" @click="drawRoutes()">驾车路线</button>
-              </div>
+            <div class="map-tabs">
+              <button
+                v-for="category in CATEGORIES"
+                :key="category.id"
+                class="mtab"
+                :class="{ on: activeCategory === category.id }"
+                type="button"
+                @click="pickCategory(category.id)"
+              >
+                <span class="mi"><AppIcon :name="category.id" :size="15" /></span>{{ category.label }}
+              </button>
+              <button class="mtab" type="button" @click="pickFavorite()"><span class="mi"><AppIcon name="favorite" :size="15" /></span>收藏</button>
             </div>
             <div class="map-attr-legend">
               <span v-for="(day, index) in trip.days" :key="index" class="legend-item">
@@ -1095,6 +1375,25 @@ onMounted(load);
   </Teleport>
 
   <DatePopover :open="datePopOpen" :anchor="dateChip" :schedule="trip?.schedule ?? null" @apply="applySchedule" @close="datePopOpen = false" />
+
+  <!-- 收起后的悬浮输入框：固定在页面左下角；仅回车/发送或点放大按钮才展开完整对话区 -->
+  <div v-if="chatCollapsed" class="chat-mini">
+    <div class="chat-mini-head">
+      <span class="chat-mini-title"><AppIcon name="spark" :size="14" class="spark" />AI助手</span>
+      <button class="mini-expand" type="button" title="展开对话" aria-label="展开对话" @click="chatCollapsed = false"><AppIcon name="expand" :size="14" /></button>
+    </div>
+    <div class="chat-mini-input">
+      <AppIcon name="spark" :size="14" class="mini-spark" />
+      <input
+        v-model="miniText"
+        type="text"
+        placeholder="任何旅游相关的问题都可以问我哦"
+        aria-label="向 AI 助手提问"
+        @keydown.enter.prevent="sendFromMini()"
+      />
+      <button class="mini-send" type="button" aria-label="发送" @click="sendFromMini()"><AppIcon name="send" :size="14" /></button>
+    </div>
+  </div>
 
   <ConfirmDialog :open="Boolean(confirmStop)" title="删除这一站？" body="之后还可以重新添加。" confirm-text="删除" @confirm="removeStop()" @cancel="confirmStop = null" />
   <ConfirmDialog
@@ -1321,17 +1620,153 @@ onMounted(load);
 }
 
 .chat {
-  flex: 4 1 0;
-  min-width: 300px;
+  flex: 19 1 0;
+  min-width: 320px;
+  transition: flex-basis 0.2s ease, min-width 0.2s ease, opacity 0.2s ease, border-width 0.2s ease, border-color 0.2s ease;
 }
 
+.body.chat-collapsed .chat {
+  flex: 0 0 0px;
+  min-width: 0;
+  opacity: 0;
+  border-width: 0;
+  pointer-events: none;
+}
+
+.chat-collapse {
+  border: 0;
+  background: transparent;
+  color: #9aa4b2;
+  cursor: pointer;
+  padding: 4px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  transition: 0.14s;
+}
+
+.chat-collapse:hover {
+  background: #f4f6fa;
+  color: var(--blue);
+}
+
+/* 收起后的悬浮输入框：固定在页面左下角，只在收起时渲染；悬停向上展开出标题和放大按钮 */
+.chat-mini {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: 320px;
+  background: #fff;
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  box-shadow: 0 12px 30px -12px rgba(24, 39, 75, 0.35);
+  overflow: hidden;
+}
+
+.chat-mini:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 16px 36px -12px rgba(24, 39, 75, 0.45);
+}
+
+.chat-mini-head {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 4px;
+}
+
+.chat-mini:hover .chat-mini-head {
+  display: flex;
+}
+
+.chat-mini-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.chat-mini-title .spark {
+  color: var(--blue);
+}
+
+.mini-expand {
+  border: 0;
+  background: transparent;
+  color: #9aa4b2;
+  cursor: pointer;
+  padding: 3px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+}
+
+.mini-expand:hover {
+  background: #f4f6fa;
+  color: var(--blue);
+}
+
+.chat-mini-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 10px 10px;
+  background: #f5f7fa;
+  border: 1px solid var(--line2);
+  border-radius: 999px;
+  padding: 8px 8px 8px 12px;
+}
+
+.mini-spark {
+  color: #9aa4b2;
+  flex: 0 0 auto;
+}
+
+.chat-mini-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.chat-mini-input input::placeholder {
+  color: var(--muted);
+}
+
+.mini-send {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: #e3e8f0;
+  color: #7b8697;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.mini-send:hover {
+  background: var(--blue);
+  color: #fff;
+}
+
+/* 收起对话后：左栏消失，详情照常，地图明显变宽 */
 .mid {
-  flex: 6 1 0;
-  min-width: 400px;
+  flex: 20 1 0;
+  min-width: 360px;
+  transition: flex-basis 0.2s ease;
 }
 
 .map {
-  flex: 0 1 45%;
+  flex: 28 1 0;
   min-width: 360px;
   position: relative;
   padding: 0;
@@ -1694,6 +2129,8 @@ onMounted(load);
   margin-bottom: 10px;
   position: relative;
   background: #fff;
+  cursor: pointer;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 
 .ov-card::before {
@@ -1707,11 +2144,32 @@ onMounted(load);
   background: var(--accent, var(--blue));
 }
 
+.ov-card:hover {
+  border-color: var(--accent, var(--blue));
+  box-shadow: 0 4px 14px -8px rgba(24, 39, 75, 0.2);
+}
+
+.ov-card:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.ov-card.sel {
+  border-color: var(--accent, var(--blue));
+  background: color-mix(in srgb, var(--accent, var(--blue)) 5%, #fff);
+  box-shadow: 0 6px 18px -10px rgba(24, 39, 75, 0.45);
+}
+
+.ov-card.sel::before {
+  width: 6px;
+}
+
 .ov-card h4 {
   margin: 0 0 6px;
   font-size: 14px;
   font-weight: 700;
   padding-left: 8px;
+  padding-right: 40px;
 }
 
 .ov-card p {
@@ -1720,6 +2178,31 @@ onMounted(load);
   font-size: 12.5px;
   line-height: 1.7;
   color: #5b6472;
+}
+
+.ov-hint {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  width: 22px;
+  height: 22px;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent, var(--blue));
+  background: color-mix(in srgb, var(--accent, var(--blue)) 10%, #fff);
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity 0.15s, transform 0.15s;
+}
+
+.ov-card:hover .ov-hint,
+.ov-card.sel .ov-hint {
+  opacity: 1;
+  transform: none;
 }
 
 .ov-stats {
@@ -2036,6 +2519,88 @@ onMounted(load);
   margin-top: 6px;
 }
 
+.arrive.clickable {
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.arrive.clickable:hover {
+  border-color: var(--blue-line);
+  box-shadow: 0 4px 14px -8px rgba(24, 39, 75, 0.2);
+}
+
+.arrive-link {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--blue-d);
+}
+
+.arrive-link.on {
+  color: var(--green);
+}
+
+.depart-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--line2);
+  border-radius: 11px;
+  background: #fbfcfe;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.depart-card:hover {
+  border-color: var(--blue-line);
+  background: var(--blue-soft);
+}
+
+.depart-card.on {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.depart-ic {
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #eef1f6;
+  color: var(--ink2);
+  display: grid;
+  place-items: center;
+}
+
+.depart-card.on .depart-ic {
+  background: #fff;
+  color: var(--blue);
+}
+
+.depart-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+
+.depart-body b {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.depart-act {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--blue-d);
+}
+
+.depart-card.on .depart-act {
+  color: var(--green);
+}
+
 .arrive-head {
   display: flex;
   align-items: center;
@@ -2234,39 +2799,48 @@ onMounted(load);
   border-radius: 6px;
 }
 
-.map-second {
+.map-tabs {
   position: absolute;
   left: 12px;
   top: 12px;
-  z-index: 5;
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 24px);
+  z-index: 5;
 }
 
-.seg {
+.mtab {
   display: inline-flex;
+  align-items: center;
+  gap: 6px;
   background: rgba(255, 255, 255, 0.97);
-  border: 1px solid var(--line2);
-  border-radius: 8px;
-  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 12.5px;
+  color: var(--ink);
   box-shadow: var(--shadow-sm);
-}
-
-.seg button {
-  border: 0;
-  background: transparent;
-  border-radius: 6px;
-  padding: 5px 11px;
-  font-size: 12px;
-  color: var(--ink2);
   cursor: pointer;
   white-space: nowrap;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 
-.seg button.on {
+.mtab:hover {
+  border-color: var(--blue-line);
+  box-shadow: 0 2px 10px -2px rgba(24, 39, 75, 0.16);
+}
+
+.mtab.on {
   background: var(--blue);
+  border-color: var(--blue);
   color: #fff;
-  font-weight: 600;
+}
+
+.mtab .mi {
+  display: grid;
+  place-items: center;
+  line-height: 0;
 }
 
 .map-attr-legend {
