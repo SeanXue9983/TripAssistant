@@ -148,9 +148,6 @@ export const api = {
   saveTrip: (id: string, content: TripContent, updatedAt?: string) =>
     send<Trip>('PUT', `/api/trips/${encodeURIComponent(id)}`, content, updatedAt ? { 'if-match': `"${updatedAt}"` } : {}),
   deleteTrip: (id: string) => request<void>(`/api/trips/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  /** 对话改行程：一轮跑完返回回复和改动后的完整线路。 */
-  chat: (id: string, message: string) =>
-    send<{ reply: string; trip: Trip; changed: boolean; changes: number }>('POST', `/api/trips/${encodeURIComponent(id)}/chat`, { message }),
 
   profile: {
     get: () => get<UserProfile>('/api/profile'),

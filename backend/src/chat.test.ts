@@ -8,7 +8,7 @@ import { buildServer } from './server.js';
 const configured = {
   ...loadSettings({}),
   logLevel: 'silent',
-  llm: { apiKey: 'llm-secret-value', baseUrl: 'http://127.0.0.1:9/v1', model: 'test-model', timeoutMs: 15_000 },
+  llm: { apiKey: 'llm-secret-value', baseUrl: 'http://127.0.0.1:8787/v1', model: 'test-model', timeoutMs: 15_000 },
   amap: {
     webKey: 'webkey-secret-value',
     webSecret: '',
@@ -89,6 +89,15 @@ const sseResponse = (lines: string[]) =>
     headers: { 'content-type': 'text/event-stream' },
   });
 
+const DEMO_ITINERARY = {
+  title: '杭州 2 日精选',
+  days: [
+    { title: '湖边一天', stops: [{ candidate: 1, startTime: '09:00', minutes: 90, note: '早上人少' }] },
+    { stops: [{ candidate: 1 }] },
+  ],
+  advice: '记得带伞',
+};
+
 /** 一轮对话的假模型：按脚本依次发工具调用，最后收尾。 */
 function stubChat(script: Array<{ tool?: string; args?: unknown; text?: string }>, seenBodies: unknown[] = []): void {
   const fake = async (input: string | URL | Request, init?: RequestInit) => {
@@ -111,10 +120,20 @@ function stubChat(script: Array<{ tool?: string; args?: unknown; text?: string }
   vi.stubGlobal('fetch', fake);
 }
 
+const DEMO_TRIP_REQUEST = { message: '断桥残雪多待一会儿' };
+
+/** 解析对话流的 NDJSON 事件行。 */
+function parseEvents(body: string): Array<Record<string, any>> {
+  return body
+    .split('\n')
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+}
+
 describe('/api/trips/:id/chat', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('一轮对话改行程：保存改动并返回新线路', async () => {
+  it('流式返回进度并保存改动', async () => {
     const seen: unknown[] = [];
     stubChat([{ tool: 'update_stop', args: { stopId: 's1', minutes: 120 } }, { text: '已把断桥残雪的停留时间改到 2 小时。' }], seen);
     await withChatServer({}, async (app) => {
@@ -122,7 +141,15 @@ describe('/api/trips/:id/chat', () => {
 
       const response = await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '断桥残雪多待一会儿' } });
       expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({ changed: true, changes: 1, reply: '已把断桥残雪的停留时间改到 2 小时。' });
+      expect(response.headers['content-type']).toContain('application/x-ndjson');
+
+      const events = parseEvents(response.body);
+      const progress = events.filter((event) => event.type === 'progress');
+      expect(progress.length).toBeGreaterThan(0);
+      expect(progress[0]?.message).toBeTruthy();
+      const done = events.at(-1)!;
+      expect(done).toMatchObject({ type: 'done', changed: true, changes: 1, reply: '已把断桥残雪的停留时间改到 2 小时。' });
+      expect(done.trip.days[0].stops[0]).toMatchObject({ minutes: 120 });
 
       const trip = (await app.inject({ method: 'GET', url: `/api/trips/${created.id}` })).json();
       expect(trip.days[0].stops[0]).toMatchObject({ minutes: 120 });
@@ -138,10 +165,10 @@ describe('/api/trips/:id/chat', () => {
       await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '楼外楼便宜一点' } });
       const second = await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '谢谢' } });
 
-      expect(second.json()).toMatchObject({ changed: false });
+      const events = parseEvents(second.body);
+      expect(events.at(-1)).toMatchObject({ type: 'done', changed: false });
       expect((await app.inject({ method: 'GET', url: `/api/trips/${created.id}` })).json().days[0].stops[1]).toMatchObject({ cost: 88 });
 
-      // 第二次请求的上下文里要有第一轮的用户消息和工具结果
       const secondBody = seen[2] as { messages: Array<{ role: string }> };
       const roles = secondBody.messages.map((message) => message.role);
       expect(roles.filter((role) => role === 'user').length).toBeGreaterThanOrEqual(2);
@@ -157,7 +184,8 @@ describe('/api/trips/:id/chat', () => {
       const before = (await app.inject({ method: 'GET', url: `/api/trips/${created.id}` })).json();
 
       const response = await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '杭州有什么好吃的？' } });
-      expect(response.json()).toMatchObject({ changed: false, changes: 0 });
+      const events = parseEvents(response.body);
+      expect(events.at(-1)).toMatchObject({ type: 'done', changed: false });
 
       const after = (await app.inject({ method: 'GET', url: `/api/trips/${created.id}` })).json();
       expect(after.updatedAt).toBe(before.updatedAt);
@@ -170,8 +198,8 @@ describe('/api/trips/:id/chat', () => {
     await withChatServer({ '/v5/place/detail': () => amapOk({ pois: [] }) }, async (app) => {
       const created = (await app.inject({ method: 'POST', url: '/api/trips', payload: DEMO_TRIP })).json();
       const response = await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '加一个不存在的点' } });
-
-      expect(response.json()).toMatchObject({ changed: false });
+      const events = parseEvents(response.body);
+      expect(events.at(-1)).toMatchObject({ type: 'done', changed: false });
       expect((await app.inject({ method: 'GET', url: `/api/trips/${created.id}` })).json().days[0].stops).toHaveLength(2);
     });
   });
@@ -186,22 +214,21 @@ describe('/api/trips/:id/chat', () => {
     });
   });
 
-  it('模型接口挂了：回 502 并说明原因', async () => {
+  it('模型接口挂了：流里带失败事件', async () => {
     const fake = async (input: string | URL | Request) =>
       String(input).includes('/chat/completions') ? json({ error: 'bad key' }, 401) : new Response('not prepared', { status: 404 });
     vi.stubGlobal('fetch', fake);
     await withChatServer({}, async (app) => {
       const created = (await app.inject({ method: 'POST', url: '/api/trips', payload: DEMO_TRIP })).json();
       const response = await app.inject({ method: 'POST', url: `/api/trips/${created.id}/chat`, payload: { message: '你好' } });
-      expect(response.statusCode).toBe(502);
-      expect(response.json().error.message).toBeTruthy();
+      expect(response.statusCode).toBe(200);
+      const events = parseEvents(response.body);
+      expect(events.some((event) => event.type === 'failed' && event.message)).toBe(true);
     });
   });
 
   it('没有配置模型时回 503', async () => {
-    const bare = loadSettings({});
     await withChatServer({}, async (app) => {
-      void bare;
       const settingsApp = buildServer({ ...newSettings(), llm: { apiKey: '', baseUrl: '', model: '', timeoutMs: 1000 } }, { amapMinIntervalMs: 1 });
       try {
         const created = (await settingsApp.inject({ method: 'POST', url: '/api/trips', payload: DEMO_TRIP })).json();

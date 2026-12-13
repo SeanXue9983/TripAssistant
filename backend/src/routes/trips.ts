@@ -52,19 +52,33 @@ export const tripRoutes: FastifyPluginAsync<TripRoutesOptions> = async (app, { t
     return reply.code(204).send();
   });
 
-  // 对话改行程：一轮跑完直接返回回复和改动后的线路
+  // 对话改行程：流式返回 NDJSON——每行一个事件（进度/最终结果），前端边读边显示
   app.post('/api/trips/:id/chat', async (request, reply) => {
     const params = validate(TripIdParams, pick(request.params, 'id'), reply);
     if (!params) return;
-    const body = validate(ChatBody, request.body, reply);
+    const body = validate(ChatBody, pick(request.body, 'message'), reply);
     if (!body) return;
-    try {
-      return await chats.send(params.id, store.get().llm, body.message.trim());
-    } catch (error) {
-      if (error instanceof TripNotFoundError || error instanceof TripConflictError) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      if (message.includes('还没有配置模型')) throw new HttpError(503, message);
-      throw new HttpError(502, message || '模型没有返回结果，稍后再试');
+    if (!trips.get(params.id)) throw new TripNotFoundError();
+    const llm = store.get().llm;
+    if (!llm.baseUrl || !llm.apiKey || !llm.model) {
+      throw new HttpError(503, '还没有配置模型，请到设置里填写接口地址、API Key 和模型名');
     }
+
+    reply.hijack();
+    reply.raw.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-cache' });
+    const write = (event: Record<string, unknown>) => {
+      reply.raw.write(`${JSON.stringify(event)}\n`);
+    };
+    try {
+      const result = await chats.send(params.id, llm, body.message.trim(), (progress) => write({ type: 'progress', message: progress }));
+      write({ type: 'done', reply: result.reply, trip: result.trip, changed: result.changed, changes: result.changes });
+    } catch (error) {
+      if (error instanceof TripConflictError || error instanceof TripNotFoundError) throw error;
+      const message = error instanceof Error ? error.message : String(error);
+      // 进度可能已经写出去了，错误只能作为事件行带回
+      write({ type: 'failed', message });
+    }
+    reply.raw.end();
+    return reply;
   });
 };

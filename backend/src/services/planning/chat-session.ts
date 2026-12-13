@@ -32,11 +32,26 @@ const SYSTEM_PROMPT = [
   '规则：',
   '- 动手前先用 get_itinerary 看一眼当前行程（行程可能刚被用户手动改过，别凭记忆）。',
   '- 只通过工具改行程；改动完成后用一两句中文告诉用户改了什么，不要复述整个行程。',
+  '- 回复用 Markdown 排版，方便阅读：多个要点用列表（每条一行），关键信息（时间、地点名、结论）用**加粗**；不用表格、标题和代码块；列表前后留空行。',
   '- 加新站点必须先用 search_place 搜到地点，再用返回的 poiId 添加，不要编造地点。',
   '- 调整时间时注意前后衔接：相邻站点之间留出交通时间，别出现 13:00 结束下一站却写 12:30 开始的情况。',
   '- 用户的问题和行程无关时，简短回答并说明你只能帮忙改行程。',
   '- 全部用中文；语气自然，不写营销话术。',
 ].join('\n');
+
+/** 工具名 → 给用户看的进行中文案。 */
+const CHAT_TOOL_LABELS: Record<string, string> = {
+  get_itinerary: '正在查看当前行程…',
+  search_place: '正在搜索地点…',
+  add_stop: '正在添加站点…',
+  remove_stop: '正在删除站点…',
+  move_stop: '正在移动站点…',
+  update_stop: '正在修改站点信息…',
+  set_day_title: '正在修改当天主题…',
+  add_day: '正在新增一天…',
+  remove_day: '正在删除一天…',
+  set_title: '正在修改线路名称…',
+};
 
 class ChatSession {
   private agent?: Agent;
@@ -49,8 +64,8 @@ class ChatSession {
     private readonly deps: ChatDeps,
   ) {}
 
-  /** 一轮对话：取最新行程 → 跑 Agent → 保存改动。 */
-  async send(message: string): Promise<ChatTurnResult> {
+  /** 一轮对话：取最新行程 → 跑 Agent → 保存改动。onProgress 把进行中的步骤推给前端。 */
+  async send(message: string, onProgress?: (message: string) => void): Promise<ChatTurnResult> {
     const latest = await this.deps.trips.get(this.tripId);
     if (!latest) throw new TripNotFoundError();
     this.draft = JSON.parse(JSON.stringify(latest)) as Trip;
@@ -58,11 +73,18 @@ class ChatSession {
     this.changes = 0;
 
     const agent = await this.ensureAgent();
+    const progress = (text: string) => onProgress?.(text);
+    const unsubscribe = agent.subscribe((event) => {
+      if (event.type === 'tool_execution_start') {
+        progress(CHAT_TOOL_LABELS[event.toolName] ?? '正在处理…');
+      }
+    });
     const timeout = setTimeout(() => agent.abort(), Math.max(30_000, this.deps.llm.timeoutMs));
     try {
       await agent.prompt(message);
       await agent.waitForIdle();
     } finally {
+      unsubscribe();
       clearTimeout(timeout);
     }
 
@@ -405,13 +427,18 @@ export class ChatSessionManager {
 
   constructor(private readonly deps: (llm: LlmSettings) => Omit<ChatDeps, 'llm'>) {}
 
-  async send(tripId: string, llm: LlmSettings, message: string): Promise<ChatTurnResult> {
+  async send(
+    tripId: string,
+    llm: LlmSettings,
+    message: string,
+    onProgress?: (message: string) => void,
+  ): Promise<ChatTurnResult> {
     let session = this.sessions.get(tripId);
     if (!session) {
       session = new ChatSession(tripId, { ...this.deps(llm), llm });
       this.sessions.set(tripId, session);
     }
-    return session.send(message);
+    return session.send(message, onProgress);
   }
 
   forget(tripId: string): void {

@@ -56,16 +56,19 @@ interface MonthGrid {
 }
 
 function buildMonth(year: number, month: number): MonthGrid {
+  // month 允许越界（12 表示次年 1 月），交给 Date 构造器归一化
   const first = new Date(year, month, 1);
-  const dim = new Date(year, month + 1, 0).getDate();
-  const prevDim = new Date(year, month, 0).getDate();
+  const yearShown = first.getFullYear();
+  const monthShown = first.getMonth();
+  const dim = new Date(yearShown, monthShown + 1, 0).getDate();
+  const prevDim = new Date(yearShown, monthShown, 0).getDate();
   const startCol = first.getDay();
   const days: MonthGrid['days'] = [];
   for (let index = startCol - 1; index >= 0; index -= 1) {
     days.push({ day: prevDim - index, date: first, cls: 'out', disabled: true });
   }
   for (let day = 1; day <= dim; day += 1) {
-    const date = new Date(year, month, day);
+    const date = new Date(yearShown, monthShown, day);
     const classes = ['day-cell'];
     if (date.getDay() === 0 || date.getDay() === 6) classes.push('weekend');
     if ((selStart.value && sameDay(date, selStart.value)) || (selEnd.value && sameDay(date, selEnd.value))) classes.push('sel');
@@ -76,7 +79,7 @@ function buildMonth(year: number, month: number): MonthGrid {
   for (let index = 1; index <= trail; index += 1) {
     days.push({ day: index, date: first, cls: 'out', disabled: true });
   }
-  return { year, month, head: `${year}年${month + 1}月`, days };
+  return { year: yearShown, month: monthShown, head: `${yearShown}年${monthShown + 1}月`, days };
 }
 
 function shiftBase(delta: number): void {

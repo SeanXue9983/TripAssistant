@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import type { AMapMap, AMapMarker, AMapNamespace, AMapOverlay } from '@/lib/amap-types';
 import type { Destination, LngLat, Place, PlaceCategory, RouteLeg, Schedule, Stop, Trip, WeatherForecast } from '@trip/contract';
 import { ApiError, api, messageOf, type PlaceCategoryId } from '@/lib/api';
+import { renderMarkdown } from '@/lib/markdown';
 import { formatDate, addDays, clockLabel, distanceLabel, durationLabel, scheduleDays, scheduleLabel, shortDate, toDate, weekdayLabel, yuan } from '@/lib/format';
 import { openSettings } from '@/lib/app-config';
 import { showToast } from '@/lib/toast';
@@ -220,6 +221,8 @@ interface ChatMessage {
   id: number;
   role: 'user' | 'ai';
   text: string;
+  /** AI 模型的回复按 Markdown 渲染；错误提示等内部文案保持纯文本。 */
+  md?: boolean;
   undoable?: boolean;
   undone?: boolean;
 }
@@ -245,6 +248,8 @@ async function sendFromMini(): Promise<void> {
 }
 const chatInput = ref('');
 const chatTyping = ref(false);
+/** 当前进行中的步骤文案，显示在"正在调整行程"的气泡里。 */
+const chatProgress = ref('');
 const chatScroll = ref<HTMLElement | null>(null);
 const undoStack = ref<Array<{ key: number; snapshot: Trip }>>([]);
 let chatSeq = 0;
@@ -268,19 +273,49 @@ async function sendChat(text?: string): Promise<void> {
   pageEditedDuringChat = false;
   const snapshot = JSON.parse(JSON.stringify(trip.value)) as Trip;
   const aiId = ++chatSeq;
+  chatProgress.value = '正在思考…';
   scrollChat();
   try {
-    const result = await api.chat(trip.value.id, message);
-    if (result.changed) {
-      undoStack.value = [...undoStack.value.slice(-4), { key: aiId, snapshot }];
-      chatMessages.value = [...chatMessages.value, { id: aiId, role: 'ai', text: result.reply, undoable: true }];
-      trip.value = result.trip;
-      saveState.value = 'saved';
-      savedAt.value = clockLabel(result.trip.updatedAt);
-      if (pageEditedDuringChat) showToast('对话期间页面上的手动改动被覆盖了');
-    } else {
-      chatMessages.value = [...chatMessages.value, { id: aiId, role: 'ai', text: result.reply }];
+    // 流式读取：进度事件实时更新气泡文案，最终行携带回复与改动后的行程
+    const response = await fetch(`/api/trips/${encodeURIComponent(trip.value.id)}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/x-ndjson' },
+      body: JSON.stringify({ message }),
+    });
+    if (!response.ok || !response.body) {
+      const payload = await response.json().catch(() => null);
+      throw new ApiError(response.status, payload?.error?.message ?? `请求失败（HTTP ${response.status}）`);
     }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let streamClosed = false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        streamClosed = true;
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      let index;
+      while ((index = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, index).trim();
+        buffer = buffer.slice(index + 1);
+        if (!line) continue;
+        const event = JSON.parse(line) as { type: string; message?: string; reply?: string; trip?: Trip; changed?: boolean; changes?: number };
+        if (event.type === 'progress' && event.message) {
+          chatProgress.value = event.message;
+          scrollChat();
+        } else if (event.type === 'done') {
+          streamClosed = true;
+          applyChatResult(aiId, snapshot, event.reply ?? '', event.changed === true, event.changes ?? 0, event.trip);
+        } else if (event.type === 'failed') {
+          streamClosed = true;
+          throw new ApiError(502, event.message ?? '模型没有返回结果');
+        }
+      }
+    }
+    void streamClosed;
   } catch (reason) {
     chatMessages.value = [...chatMessages.value, { id: aiId, role: 'ai', text: messageOf(reason) }];
     if (reason instanceof ApiError && (reason.status === 409 || reason.status === 404)) {
@@ -289,12 +324,27 @@ async function sendChat(text?: string): Promise<void> {
   } finally {
     chatTyping.value = false;
     chatTurnBusy = false;
+    chatProgress.value = '';
     if (chatDeferredSave) {
       chatDeferredSave = false;
       void persist();
     }
     scrollChat();
   }
+}
+
+/** 把最终结果落到对话消息与行程草稿上。 */
+function applyChatResult(aiId: number, snapshot: Trip, reply: string, changed: boolean, changes: number, newTrip?: Trip): void {
+  const message: ChatMessage = { id: aiId, role: 'ai', text: reply, md: true };
+  if (changed && newTrip) {
+    undoStack.value = [...undoStack.value.slice(-4), { key: aiId, snapshot }];
+    message.undoable = true;
+    trip.value = newTrip;
+    saveState.value = 'saved';
+    savedAt.value = clockLabel(newTrip.updatedAt);
+    if (pageEditedDuringChat) showToast('对话期间页面上的手动改动被覆盖了');
+  }
+  chatMessages.value = [...chatMessages.value, message];
 }
 
 function undoChat(message: ChatMessage): void {
@@ -1007,26 +1057,29 @@ onMounted(load);
             <template v-for="message in chatMessages" :key="message.id">
               <div v-if="message.role === 'user'" class="msg user">{{ message.text }}</div>
               <div v-else class="msg ai">
-                <p>{{ message.text }}</p>
+                <div v-if="message.md" class="md-body" v-html="renderMarkdown(message.text)"></div>
+                <p v-else>{{ message.text }}</p>
                 <div v-if="message.undoable && !message.undone" class="msg-actions">
                   <button type="button" @click="undoChat(message)">撤销这次改动</button>
                 </div>
                 <div v-else-if="message.undone" class="msg-undone">已撤销</div>
               </div>
             </template>
-            <div v-if="chatTyping" class="msg ai chat-typing">正在调整行程<span class="typing"><i></i><i></i><i></i></span></div>
-            <div v-if="trip.advice" class="tips-card">
-              <div class="tips-title"><AppIcon name="bulb" :size="15" class="spark" />行程建议</div>
-              <p class="tips-text">{{ trip.advice }}</p>
-            </div>
-            <div v-if="trip.climateNote" class="tips-card">
-              <div class="tips-title"><AppIcon name="info" :size="15" class="spark" />气候提示</div>
-              <p class="tips-text">{{ trip.climateNote }}</p>
-            </div>
-            <div v-if="trip.preferences?.notes" class="tips-card">
-              <div class="tips-title"><AppIcon name="heart" :size="15" class="spark" />我的偏好</div>
-              <p class="tips-text">{{ trip.preferences.notes }}</p>
-            </div>
+            <div v-if="chatTyping" class="msg ai chat-typing">{{ chatProgress || '正在调整行程…' }}<span class="typing"><i></i><i></i><i></i></span></div>
+            <template v-if="chatMessages.length === 0 && !chatTyping">
+              <div v-if="trip.advice" class="tips-card">
+                <div class="tips-title"><AppIcon name="bulb" :size="15" class="spark" />行程建议</div>
+                <p class="tips-text">{{ trip.advice }}</p>
+              </div>
+              <div v-if="trip.climateNote" class="tips-card">
+                <div class="tips-title"><AppIcon name="info" :size="15" class="spark" />气候提示</div>
+                <p class="tips-text">{{ trip.climateNote }}</p>
+              </div>
+              <div v-if="trip.preferences?.notes" class="tips-card">
+                <div class="tips-title"><AppIcon name="heart" :size="15" class="spark" />我的偏好</div>
+                <p class="tips-text">{{ trip.preferences.notes }}</p>
+              </div>
+            </template>
           </div>
           <div class="chat-input">
             <div v-if="!chatTyping" class="quick-chips">
@@ -1832,6 +1885,74 @@ onMounted(load);
 .msg.ai p {
   margin: 0;
   overflow-wrap: anywhere;
+}
+
+/* AI 回复的 Markdown 排版 */
+.md-body {
+  overflow-wrap: anywhere;
+}
+
+.md-body :deep(p) {
+  margin: 0 0 8px;
+}
+
+.md-body :deep(p:last-child) {
+  margin-bottom: 0;
+}
+
+.md-body :deep(ul),
+.md-body :deep(ol) {
+  margin: 6px 0;
+  padding-left: 18px;
+}
+
+.md-body :deep(li) {
+  margin: 3px 0;
+}
+
+.md-body :deep(h1),
+.md-body :deep(h2),
+.md-body :deep(h3),
+.md-body :deep(h4) {
+  margin: 8px 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.md-body :deep(strong) {
+  color: var(--ink);
+}
+
+.md-body :deep(code) {
+  background: rgba(24, 39, 75, 0.07);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: 'SFMono-Regular', ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.md-body :deep(pre) {
+  background: #f0f2f6;
+  border-radius: 8px;
+  padding: 8px 10px;
+  overflow: auto;
+}
+
+.md-body :deep(a) {
+  color: var(--blue-d);
+}
+
+.md-body :deep(blockquote) {
+  margin: 6px 0;
+  padding: 2px 0 2px 10px;
+  border-left: 3px solid var(--blue-line);
+  color: var(--ink2);
+}
+
+.md-body :deep(hr) {
+  border: 0;
+  border-top: 1px solid var(--line2);
+  margin: 8px 0;
 }
 
 .msg-actions {
