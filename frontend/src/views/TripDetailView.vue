@@ -964,13 +964,13 @@ async function showDayRoute(dayIndex: number): Promise<void> {
   fitMarkers(dayIndex);
 }
 
-function toggleDayRoute(dayIndex: number): void {
-  if (drawingMode.value === 'day' && routeDay.value === dayIndex) {
-    clearRoutes();
-    fitMarkers(null);
-    return;
-  }
-  void showDayRoute(dayIndex);
+/** 总览点某一天：跳到那天的详情，并在地图上画出当天的驾车路线。 */
+async function openDay(dayIndex: number): Promise<void> {
+  activeDay.value = dayIndex + 1;
+  await showDayRoute(dayIndex);
+  void nextTick(() => {
+    document.getElementById('midScroll')?.scrollTo({ top: 0, behavior: 'smooth' });
+  });
 }
 
 // 行程内容变了就重画标记；画好的路线作废，并安排重新预取（缓存按坐标记忆，没变的段不会重复请求）
@@ -1123,14 +1123,12 @@ onMounted(load);
                   v-for="(day, index) in trip.days"
                   :key="index"
                   class="ov-card"
-                  :class="{ sel: drawingMode === 'day' && routeDay === index }"
                   :style="{ '--accent': dayColor(index) }"
                   role="button"
                   tabindex="0"
-                  :aria-pressed="drawingMode === 'day' && routeDay === index"
-                  :title="drawingMode === 'day' && routeDay === index ? '再点一次取消，恢复全部标记' : '点击在地图上查看当天路线'"
-                  @click="toggleDayRoute(index)"
-                  @keydown.enter="toggleDayRoute(index)"
+                  title="点击查看当天详情与路线"
+                  @click="openDay(index)"
+                  @keydown.enter="openDay(index)"
                 >
                   <span class="ov-hint" aria-hidden="true"><AppIcon name="pin" :size="12" /></span>
                   <h4>第 {{ index + 1 }} 天{{ day.title ? ` · ${day.title}` : '' }}</h4>
