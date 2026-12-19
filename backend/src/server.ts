@@ -96,7 +96,7 @@ export function buildServer(
   app.register(healthRoutes, { store });
   app.register(settingsRoutes, { store, fetchImpl });
   app.register(mapRoutes, { store, fetchImpl });
-  app.register(placesRoutes, { amap });
+  app.register(placesRoutes, { amap, store });
   app.register(weatherRoutes, { amap });
   app.register(directionsRoutes, { amap });
   app.register(tripRoutes, { trips, store, chats });

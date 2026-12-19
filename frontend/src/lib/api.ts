@@ -122,6 +122,9 @@ export const api = {
       }),
     ),
   place: (poiId: string) => get<Place>(`/api/places/${encodeURIComponent(poiId)}`),
+  /** 景点介绍文案（模型按地名生成，后端按 poiId 缓存 24 小时）。 */
+  poiIntro: (poiId: string, name: string, city?: string) =>
+    get<{ intro: string }>(withQuery(`/api/places/${encodeURIComponent(poiId)}/intro`, { name, city })).then((body) => body.intro),
 
   weather: (adcode: string) => get<WeatherForecast>(withQuery('/api/weather', { adcode })),
   route: (mode: TravelMode, origin: LngLat, destination: LngLat, city?: string) =>

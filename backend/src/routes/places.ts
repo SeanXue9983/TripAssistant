@@ -1,7 +1,10 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { compile, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import type { SettingsStore } from '../config/settings-store.js';
+import { generatePoiIntro } from '../services/planning/poi-intro.js';
 import { PLACE_CATEGORY_IDS, type AmapService } from '../services/amap/service.js';
 import { COORDINATE, pick, toLngLat, validate } from './validate.js';
+import { HttpError } from './http-error.js';
 
 const SuggestQuery = compile(
   obj({
@@ -32,12 +35,21 @@ const SearchQuery = compile(
 
 const DetailParams = compile(obj({ poiId: str({ pattern: '^[A-Za-z0-9]+$' }) }));
 
+const IntroQuery = compile(
+  obj({
+    name: str({ minLength: 1, maxLength: 60, description: '站点名，给模型当介绍主题' }),
+    city: opt(str({ maxLength: 60 })),
+  }),
+);
+
 export interface AmapRoutesOptions {
   amap: AmapService;
+  /** 生成景点介绍时读模型配置。 */
+  store: SettingsStore;
 }
 
-/** 地点相关接口：补全、目的地解析、搜索、详情。 */
-export const placesRoutes: FastifyPluginAsync<AmapRoutesOptions> = async (app, { amap }) => {
+/** 地点相关接口：补全、目的地解析、搜索、详情、介绍。 */
+export const placesRoutes: FastifyPluginAsync<AmapRoutesOptions> = async (app, { amap, store }) => {
   app.get('/api/places/suggest', async (request, reply) => {
     const query = validate(SuggestQuery, pick(request.query, 'keyword', 'city'), reply);
     if (!query) return;
@@ -72,5 +84,22 @@ export const placesRoutes: FastifyPluginAsync<AmapRoutesOptions> = async (app, {
     const params = validate(DetailParams, pick(request.params, 'poiId'), reply);
     if (!params) return;
     return amap.placeDetail(params.poiId);
+  });
+
+  app.get('/api/places/:poiId/intro', async (request, reply) => {
+    const params = validate(DetailParams, pick(request.params, 'poiId'), reply);
+    if (!params) return;
+    const query = validate(IntroQuery, pick(request.query, 'name', 'city'), reply);
+    if (!query) return;
+    const llm = store.get().llm;
+    if (!llm.baseUrl || !llm.apiKey || !llm.model) {
+      throw new HttpError(503, '还没有配置模型，请到设置里填写接口地址、API Key 和模型名');
+    }
+    try {
+      return { intro: await generatePoiIntro(llm, params.poiId, query.name, query.city) };
+    } catch (reason) {
+      if (reason instanceof HttpError) throw reason;
+      throw new HttpError(502, '景点介绍暂时生成不了，稍后再试');
+    }
   });
 };

@@ -18,6 +18,7 @@ export interface AMapMap {
   getZoom(): number;
   getCenter(): AMapPoint;
   setFitView(overlays?: unknown[], immediately?: boolean, avoid?: [number, number, number, number], maxZoom?: number): void;
+  getSize(): { width: number; height: number };
   addControl(control: unknown): void;
   on(event: string, handler: AMapEventHandler): void;
   off(event: string, handler: AMapEventHandler): void;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 线路详情页：展示 + 手动编辑。所有改动先落到本地草稿，自动保存到后端（If-Match 防互踩）。
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { AMapMap, AMapMarker, AMapNamespace, AMapOverlay } from '@/lib/amap-types';
 import type { Destination, LngLat, Place, PlaceCategory, RouteLeg, Schedule, Stop, Trip, WeatherForecast } from '@trip/contract';
@@ -15,6 +15,7 @@ import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import DatePopover from '@/components/DatePopover.vue';
 import DestinationField from '@/components/DestinationField.vue';
 import MapView from '@/components/MapView.vue';
+import PoiPanel from '@/components/PoiPanel.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -46,6 +47,7 @@ async function load(): Promise<void> {
     void loadWeather();
     void loadArrival();
     schedulePrefetch();
+    prefetchPlaceDetails();
   } catch (reason) {
     state.value = 'error';
     errorText.value = messageOf(reason);
@@ -476,6 +478,57 @@ function moveStopBy(dayIndex: number, stopId: string, delta: number): void {
   menuStop.value = null;
 }
 
+// ---------- 拖拽排序（同一天内上下拖动） ----------
+const dragStop = ref<{ day: number; id: string } | null>(null);
+const dropAt = ref<{ day: number; index: number; before: boolean } | null>(null);
+
+function onStopDragStart(event: DragEvent, dayIndex: number, stopId: string): void {
+  dragStop.value = { day: dayIndex, id: stopId };
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', stopId);
+  }
+}
+
+function onStopDragOver(event: DragEvent, dayIndex: number, index: number): void {
+  if (!dragStop.value || dragStop.value.day !== dayIndex) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  dropAt.value = { day: dayIndex, index, before: event.clientY < rect.top + rect.height / 2 };
+}
+
+function onStopDrop(event: DragEvent, dayIndex: number, index: number): void {
+  const drag = dragStop.value;
+  const at = dropAt.value;
+  onStopDragEnd();
+  if (!drag || !at || drag.day !== dayIndex) return;
+  event.preventDefault();
+  reorderStop(dayIndex, drag.id, at.before ? at.index : at.index + 1);
+}
+
+function onStopDragEnd(): void {
+  dragStop.value = null;
+  dropAt.value = null;
+}
+
+function reorderStop(dayIndex: number, stopId: string, insertAt: number): void {
+  let moved = false;
+  update((draft) => {
+    const stops = draft.days[dayIndex]?.stops;
+    if (!stops) return;
+    const from = stops.findIndex((stop) => stop.id === stopId);
+    if (from < 0) return;
+    const to = Math.max(0, Math.min(stops.length, insertAt));
+    if (to === from || to === from + 1) return;
+    const [item] = stops.splice(from, 1);
+    if (!item) return;
+    stops.splice(to > from ? to - 1 : to, 0, item);
+    moved = true;
+  });
+  if (moved) showToast('顺序已调整');
+}
+
 function moveStopToDay(fromDay: number, stopId: string, toDay: number): void {
   const isNewDay = toDay >= dayCount.value;
   movingStop.value = null;
@@ -683,20 +736,24 @@ let map: AMapMap | null = null;
 const stopMarkers: AMapMarker[] = [];
 /** 标记所属的天，和 stopMarkers 一一对应，用于按天显隐。 */
 const markerDays: number[] = [];
+/** 标记坐标，和 stopMarkers 一一对应，用于按坐标算自适应视野。 */
+const markerPoints: LngLat[] = [];
+/** 站点 id → 标记内容元素，用于时间线悬停时放大晃动对应标记。 */
+const markerEls = new Map<string, HTMLElement>();
 const routeLines: AMapOverlay[] = [];
 const drawingMode = ref<'none' | 'drive' | 'day'>('none');
 const routeDay = ref<number | null>(null);
 
-// 路线缓存：按坐标对记忆驾车路线，切换天/模式时秒出，不用重新请求
+// 路线缓存：按“模式+坐标对”记忆路线，切换天/模式时秒出，不用重新请求
 const routeCache = new Map<string, RouteLeg>();
 const routeInflight = new Map<string, Promise<RouteLeg | undefined>>();
 
-function routeKey(from: LngLat, to: LngLat): string {
-  return `drive|${from.lng.toFixed(6)},${from.lat.toFixed(6)}|${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
+function routeKey(mode: 'walk' | 'drive', from: LngLat, to: LngLat): string {
+  return `${mode}|${from.lng.toFixed(6)},${from.lat.toFixed(6)}|${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
 }
 
-function cachedDriveRoute(from: LngLat, to: LngLat): Promise<RouteLeg | undefined> {
-  const key = routeKey(from, to);
+function cachedRoute(mode: 'walk' | 'drive', from: LngLat, to: LngLat): Promise<RouteLeg | undefined> {
+  const key = routeKey(mode, from, to);
   const hit = routeCache.get(key);
   if (hit) return Promise.resolve(hit);
   const inflight = routeInflight.get(key);
@@ -704,7 +761,7 @@ function cachedDriveRoute(from: LngLat, to: LngLat): Promise<RouteLeg | undefine
   const tripValue = trip.value;
   if (!tripValue) return Promise.resolve(undefined);
   const request = api
-    .route('drive', from, to, cityCode(tripValue))
+    .route(mode, from, to, cityCode(tripValue))
     .then(({ route: leg }) => {
       routeCache.set(key, leg);
       return leg;
@@ -731,12 +788,69 @@ async function prefetchRoutes(): Promise<void> {
     const total = trip.value.days.length;
     for (let dayIndex = 0; dayIndex < total; dayIndex += 1) {
       for (const [from, to] of dayLegs(dayIndex)) {
-        await cachedDriveRoute(from, to);
+        await cachedRoute('drive', from, to);
+        void fillLegTransport(from, to);
       }
     }
   } finally {
     prefetching = false;
   }
+}
+
+// ---------- 站点间建议交通 ----------
+/** 2 公里以内建议步行（再远走着就太累了），其余建议驾车。 */
+const WALK_SUGGEST_METERS = 2000;
+
+interface LegTransport {
+  driveMeters: number;
+  driveMinutes: number;
+  walkMeters?: number;
+  walkMinutes?: number;
+}
+
+/** 段落交通信息，键 = drive 路线的缓存键（按坐标对，跨天不串）。 */
+const legTransports = reactive(new Map<string, LegTransport>());
+
+/** 驾车路线到手后填一段的交通信息；短距离再补一条步行路线。 */
+async function fillLegTransport(from: LngLat, to: LngLat): Promise<void> {
+  const drive = routeCache.get(routeKey('drive', from, to));
+  if (!drive) return;
+  const info: LegTransport = {
+    driveMeters: drive.distanceMeters,
+    driveMinutes: Math.max(1, Math.round(drive.durationSeconds / 60)),
+  };
+  if (drive.distanceMeters <= WALK_SUGGEST_METERS) {
+    const walk = await cachedRoute('walk', from, to);
+    if (walk) {
+      info.walkMeters = walk.distanceMeters;
+      info.walkMinutes = Math.max(1, Math.round(walk.durationSeconds / 60));
+    }
+  }
+  legTransports.set(routeKey('drive', from, to), info);
+}
+
+/** 两站之间的交通信息（legIndex：第 legIndex 站 → 第 legIndex+1 站）。 */
+function legInfo(dayIndex: number, legIndex: number): LegTransport | undefined {
+  const points = trip.value?.days[dayIndex]?.stops.filter((stop) => stop.location).map((stop) => stop.location!);
+  const from = points?.[legIndex];
+  const to = points?.[legIndex + 1];
+  if (!from || !to) return undefined;
+  return legTransports.get(routeKey('drive', from, to));
+}
+
+const openLegs = reactive(new Set<string>());
+
+function toggleLeg(dayIndex: number, stopIndex: number): void {
+  const key = `${dayIndex}:${stopIndex}`;
+  if (openLegs.has(key)) openLegs.delete(key);
+  else openLegs.add(key);
+}
+
+function legSummary(transport: LegTransport): string {
+  if (transport.walkMinutes !== undefined) {
+    return `步行约 ${transport.walkMinutes} 分钟 · ${distanceLabel(transport.walkMeters ?? transport.driveMeters)}`;
+  }
+  return `驾车约 ${transport.driveMinutes} 分钟 · ${distanceLabel(transport.driveMeters)}`;
 }
 
 function onMapReady(mapInstance: AMapMap, ns: AMapNamespace): void {
@@ -750,23 +864,33 @@ function drawStops(): void {
   for (const marker of stopMarkers) map.remove(marker);
   stopMarkers.length = 0;
   markerDays.length = 0;
-  let numbered = 0;
+  markerPoints.length = 0;
+  markerEls.clear();
   trip.value.days.forEach((day, dayIndex) => {
+    // 编号每天从 1 重新数，和时间线上的序号一致；全程全局编号会让第 2 天从“2”开头，对不上卡片
+    let numbered = 0;
     day.stops.forEach((stop) => {
       if (!stop.location) return;
       numbered += 1;
+      const el = document.createElement('div');
+      el.className = 'stop-marker';
+      el.style.setProperty('--pin', dayColor(dayIndex));
+      el.innerHTML = `<span class="pin"><span class="num">${numbered}</span></span><span class="name">${escapeHtml(stop.name)}</span>`;
       const marker = new amap!.Marker({
         position: [stop.location.lng, stop.location.lat],
         anchor: 'center',
         zIndex: 40,
-        content: `<div class="stop-marker" style="--pin:${dayColor(dayIndex)}"><span class="num">${numbered}</span><span class="name">${stop.name}</span></div>`,
+        content: el,
       });
       marker.on('click', () => {
         scrollToStop(dayIndex, stop.id);
+        openPoiPanel(dayIndex, stop.id);
       });
       map!.add(marker);
       stopMarkers.push(marker);
       markerDays.push(dayIndex);
+      markerPoints.push(stop.location);
+      markerEls.set(stop.id, el);
     });
   });
   const visibleDay = drawingMode.value === 'day' ? routeDay.value : null;
@@ -782,9 +906,26 @@ function setMarkersForDay(dayIndex: number | null): void {
   });
 }
 
+/** 按坐标算自适应视野：标记自带的名字标签很宽，setFitView 按元素范围算会把视野撑大一圈，
+ * 密集行程（商圈/滨海岸边）就会缩得太远看不清路线，所以直接用站点坐标自己算 zoom。 */
 function fitMarkers(dayIndex: number | null): void {
-  const visible = stopMarkers.filter((_, index) => dayIndex === null || markerDays[index] === dayIndex);
-  if (visible.length > 0) view.value?.fit(visible, dayIndex === null ? 15 : 14);
+  if (!map) return;
+  const points = markerPoints.filter((_, index) => dayIndex === null || markerDays[index] === dayIndex);
+  if (points.length === 0) return;
+  const maxZoom = dayIndex === null ? 15 : 17;
+  const lats = points.map((point) => point.lat);
+  const lngs = points.map((point) => point.lng);
+  const center: [number, number] = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+  const latRad = (center[1] * Math.PI) / 180;
+  // 只有一个点时给个最小范围（120 米），别顶到最大级
+  const spanLngM = Math.max(120, (Math.max(...lngs) - Math.min(...lngs)) * 111320 * Math.cos(latRad)) * 1.3;
+  const spanLatM = Math.max(120, (Math.max(...lats) - Math.min(...lats)) * 110574) * 1.3;
+  const size = map.getSize();
+  const worldMpp = 156543.03392 * Math.cos(latRad);
+  const zoomX = Math.log2((worldMpp * (size.width - 170)) / spanLngM);
+  const zoomY = Math.log2((worldMpp * (size.height - 150)) / spanLatM);
+  const zoom = Math.max(3, Math.min(maxZoom, Math.min(zoomX, zoomY)));
+  map.setZoomAndCenter(zoom, center, false, 400);
 }
 
 function scrollToStop(dayIndex: number, stopId: string): void {
@@ -794,6 +935,87 @@ function scrollToStop(dayIndex: number, stopId: string): void {
     document.getElementById(`stop-${stopId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   });
 }
+
+/** 时间线悬停 ↔ 地图标记联动：给对应标记加 hot（放大 + 晃动），其余撤掉。 */
+function highlightStopMarker(stopId: string | null): void {
+  markerEls.forEach((el, id) => el.classList.toggle('hot', id === stopId));
+}
+
+/** 点击时重放一次晃动动画（class 没变的话动画不会重跑，先强制 reflow）。 */
+function pulseStopMarker(stopId: string): void {
+  const el = markerEls.get(stopId);
+  if (!el) return;
+  el.classList.remove('hot');
+  void el.offsetWidth;
+  el.classList.add('hot');
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch] ?? ch);
+}
+
+// ---------- 站点详情弹层：景点详情懒加载（卡片显示开放时间）+ 右侧介绍面板 ----------
+const poiPlaces = reactive(new Map<string, Place>());
+const poiInflight = new Map<string, Promise<void>>();
+const poiPanel = ref<{ dayIndex: number; stopId: string } | null>(null);
+
+/** 拉一个地点的高德详情（开放时间/照片/评分）；同一次会话里只拉一次。 */
+function ensurePlace(poiId: string): void {
+  if (poiPlaces.has(poiId) || poiInflight.has(poiId)) return;
+  const request = api
+    .place(poiId)
+    .then((place) => poiPlaces.set(poiId, place))
+    .catch(() => undefined)
+    .finally(() => poiInflight.delete(poiId));
+  poiInflight.set(poiId, request);
+}
+
+/** 把所有带编号站点的详情都拉一遍：卡片要用图片和开放时间。 */
+function prefetchPlaceDetails(): void {
+  trip.value?.days.forEach((day) => {
+    day.stops.forEach((stop) => {
+      if (stop.poiId) ensurePlace(stop.poiId);
+    });
+  });
+}
+
+function openPoiPanel(dayIndex: number, stopId: string): void {
+  poiPanel.value = { dayIndex, stopId };
+  pulseStopMarker(stopId);
+  const stop = trip.value?.days[dayIndex]?.stops.find((item) => item.id === stopId);
+  if (stop?.poiId) ensurePlace(stop.poiId);
+}
+
+/** 卡片上要显示的开放时间：优先今日，其次全周。 */
+function openTimeOf(stop: Stop): string | undefined {
+  const place = stop.poiId ? poiPlaces.get(stop.poiId) : undefined;
+  return place?.openTimeToday ?? place?.openTimeWeek;
+}
+
+/** 卡片左侧的图：行程里存过的优先，没有就用高德详情的第一张。 */
+function photoOf(stop: Stop): string | undefined {
+  return stop.photoUrl ?? (stop.poiId ? poiPlaces.get(stop.poiId)?.photoUrls?.[0] : undefined);
+}
+
+/** 停留时长的文案：40 分钟 / 2 小时 / 1 小时 30 分钟。 */
+function stayLabel(minutes: number): string {
+  if (minutes >= 60 && minutes % 60 === 0) return `${minutes / 60} 小时`;
+  if (minutes > 60) return `${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+  return `${minutes} 分钟`;
+}
+
+const poiPanelData = computed(() => {
+  const target = poiPanel.value;
+  if (!target) return undefined;
+  const stop = trip.value?.days[target.dayIndex]?.stops.find((item) => item.id === target.stopId);
+  if (!stop) return undefined;
+  return {
+    stop,
+    place: stop.poiId ? poiPlaces.get(stop.poiId) : undefined,
+    placeLoading: stop.poiId ? !poiPlaces.has(stop.poiId) : false,
+    city: trip.value?.destination.name,
+  };
+});
 
 /** 某一天的驾车路线段：当天站点首尾相接，第 1 天再补上出发地到第一站。 */
 function dayLegs(dayIndex: number): Array<[LngLat, LngLat]> {
@@ -817,7 +1039,7 @@ function dayLegs(dayIndex: number): Array<[LngLat, LngLat]> {
 async function drawLegs(legs: Array<[LngLat, LngLat]>, color: string): Promise<void> {
   if (!map || !amap) return;
   for (const [from, to] of legs) {
-    const leg = await cachedDriveRoute(from, to);
+    const leg = await cachedRoute('drive', from, to);
     if (!leg || !map) continue;
     const line = new amap.Polyline({
       path: leg.polyline.map((point) => [point.lng, point.lat]),
@@ -922,15 +1144,22 @@ async function toggleArrivalRoute(): Promise<void> {
   drawingMode.value = 'day';
   routeDay.value = -1;
   setMarkersForDay(0); // 路线开往第 1 天，只保留第 1 天的标记
+  await drawArrivalRoute(true);
+}
+
+/** 画出（或重画）出发地到目的地的自驾路线；“如何到达”算过就直接复用。 */
+async function drawArrivalRoute(announce: boolean): Promise<void> {
+  const tripValue = trip.value;
+  const origin = tripValue?.origin;
+  if (!map || !amap || !tripValue || !origin) return;
   try {
-    // “如何到达”已经算过这条路线，直接复用；还没算好就从缓存/现算拿
     let leg: RouteLeg | undefined = arrival.value ?? undefined;
     if (!leg) {
-      leg = (await cachedDriveRoute(origin.location, tripValue.destination.location)) ?? undefined;
+      leg = (await cachedRoute('drive', origin.location, tripValue.destination.location)) ?? undefined;
     }
     if (!leg) {
       clearRoutes();
-      showToast('路线暂时算不出来，稍后再试');
+      if (announce) showToast('路线暂时算不出来，稍后再试');
       return;
     }
     const line = new amap.Polyline({
@@ -943,10 +1172,10 @@ async function toggleArrivalRoute(): Promise<void> {
     map.add(line);
     routeLines.push(line);
     view.value?.fit([line, ...stopMarkers.filter((_, index) => markerDays[index] === 0)], 14);
-    showToast('已显示出发地到目的地的自驾路线');
+    if (announce) showToast('已显示出发地到目的地的自驾路线');
   } catch (reason) {
     clearRoutes();
-    showToast(messageOf(reason));
+    if (announce) showToast(messageOf(reason));
   }
 }
 
@@ -973,16 +1202,24 @@ async function openDay(dayIndex: number): Promise<void> {
   });
 }
 
-// 行程内容变了就重画标记；画好的路线作废，并安排重新预取（缓存按坐标记忆，没变的段不会重复请求）
+// 行程内容变了就重画标记；画好的路线作废，正在展示的路线（某天/到达）马上按新顺序重画，
+// 并安排重新预取（缓存按坐标记忆，没变的段不会重复请求）
 watch(
   trip,
   () => {
     if (state.value !== 'ready') return;
     if (map && amap) {
+      const mode = drawingMode.value;
+      const day = routeDay.value;
       clearRoutes();
       drawStops();
+      if (mode === 'day' && day !== null) {
+        if (day === -1) void drawArrivalRoute(false);
+        else void showDayRoute(day);
+      }
     }
     schedulePrefetch();
+    prefetchPlaceDetails();
   },
   { deep: true },
 );
@@ -1222,52 +1459,99 @@ onMounted(load);
                   <p>这一天还没有安排</p>
                   <button class="btn-outline" type="button" @click="openAddPanel(activeBlock.index)">添加站点</button>
                 </div>
-                <div class="station" v-for="(stop, stopIndex) in activeBlock.day.stops" :key="stop.id" :id="`stop-${stop.id}`">
-                  <div class="rail">
-                    <span class="num">{{ stopIndex + 1 }}</span>
-                    <span v-if="stopIndex < activeBlock.day.stops.length - 1" class="vline"></span>
-                  </div>
-                  <div class="st-body">
-                    <div class="st-card">
-                      <div class="st-head">
-                        <span v-if="stop.startTime" class="st-time">{{ stop.startTime }}</span>
-                        <span class="st-name">{{ stop.name }}</span>
-                        <span class="st-cat">{{ KIND_LABELS[stop.kind] }}</span>
-                        <button
-                          class="st-more"
-                          type="button"
-                          aria-label="更多操作"
-                          :class="{ on: menuStop?.id === stop.id }"
-                          @click="menuStop = menuStop?.id === stop.id ? null : { day: activeBlock.index, id: stop.id }; movingStop = null"
-                        >
-                          <AppIcon name="more" :size="14" />
-                        </button>
+                <template v-for="(stop, stopIndex) in activeBlock.day.stops" :key="stop.id">
+                  <div
+                    v-if="stopIndex > 0"
+                    class="st-leg"
+                    role="button"
+                    tabindex="0"
+                    @click="toggleLeg(activeBlock.index, stopIndex)"
+                    @keydown.enter="toggleLeg(activeBlock.index, stopIndex)"
+                  >
+                    <div class="st-leg-main">
+                      <span class="st-leg-ic"><AppIcon :name="legInfo(activeBlock.index, stopIndex - 1)?.walkMinutes !== undefined ? 'walk' : 'car'" :size="14" /></span>
+                      <span v-if="legInfo(activeBlock.index, stopIndex - 1)" class="st-leg-txt">
+                        {{ legSummary(legInfo(activeBlock.index, stopIndex - 1)!) }}
+                        <AppIcon name="chevron" :size="12" class="st-leg-chevron" :class="{ on: openLegs.has(`${activeBlock.index}:${stopIndex}`) }" />
+                      </span>
+                      <span v-else class="st-leg-txt dim">正在算两站之间的路线…</span>
+                    </div>
+                    <div v-if="openLegs.has(`${activeBlock.index}:${stopIndex}`) && legInfo(activeBlock.index, stopIndex - 1)" class="st-leg-more" @click.stop>
+                      <div v-if="legInfo(activeBlock.index, stopIndex - 1)?.walkMinutes !== undefined" class="st-leg-row">
+                        <AppIcon name="walk" :size="13" />步行约 {{ legInfo(activeBlock.index, stopIndex - 1)?.walkMinutes }} 分钟 · {{ distanceLabel(legInfo(activeBlock.index, stopIndex - 1)?.walkMeters) }}
                       </div>
-                      <p v-if="stop.note" class="st-desc">{{ stop.note }}</p>
-                      <div class="st-meta">
-                        <span v-if="stop.cost !== undefined"><b>{{ yuan(stop.cost) }}</b></span>
-                        <span v-if="stop.minutes !== undefined">建议停留 <b>{{ stop.minutes >= 60 && stop.minutes % 60 === 0 ? `${stop.minutes / 60} 小时` : `${stop.minutes} 分钟` }}</b></span>
-                        <span v-if="stop.rating"><b>★ {{ stop.rating.toFixed(1) }}</b></span>
-                      </div>
-                      <p v-if="stop.bookingNote" class="st-booking"><AppIcon name="alert" :size="13" />{{ stop.bookingNote }}</p>
-
-                      <div v-if="menuStop?.id === stop.id" class="st-menu">
-                        <button type="button" @click="openEdit(activeBlock.index, stop.id); menuStop = null">编辑</button>
-                        <button type="button" :disabled="stopIndex === 0" @click="moveStopBy(activeBlock.index, stop.id, -1)">上移</button>
-                        <button type="button" :disabled="stopIndex === activeBlock.day.stops.length - 1" @click="moveStopBy(activeBlock.index, stop.id, 1)">下移</button>
-                        <button type="button" @click="movingStop = { day: activeBlock.index, id: stop.id }; menuStop = null">移到某一天</button>
-                        <button type="button" class="danger" @click="confirmStop = { day: activeBlock.index, id: stop.id, name: stop.name }; menuStop = null">删除</button>
-                      </div>
-
-                      <div v-if="movingStop?.id === stop.id" class="st-menu move-pop">
-                        <button v-for="(day, dayIndex) in trip.days" :key="dayIndex" type="button" :disabled="dayIndex === movingStop.day" @click="moveStopToDay(movingStop.day, stop.id, dayIndex)">
-                          第 {{ dayIndex + 1 }} 天<template v-if="dayIndex === movingStop.day">（当前）</template>
-                        </button>
-                        <button type="button" class="new-day" @click="moveStopToDay(movingStop.day, stop.id, trip.days.length)">＋ 新增一天并移入</button>
+                      <div class="st-leg-row">
+                        <AppIcon name="car" :size="13" />驾车约 {{ legInfo(activeBlock.index, stopIndex - 1)?.driveMinutes }} 分钟 · {{ distanceLabel(legInfo(activeBlock.index, stopIndex - 1)?.driveMeters) }}
                       </div>
                     </div>
                   </div>
-                </div>
+                  <div class="station" :id="`stop-${stop.id}`">
+                    <div class="rail">
+                      <span class="num">{{ stopIndex + 1 }}</span>
+                      <span v-if="stopIndex < activeBlock.day.stops.length - 1" class="vline"></span>
+                    </div>
+                    <div class="st-body">
+                      <div
+                        class="st-card"
+                        :class="{
+                          'drag-src': dragStop?.day === activeBlock.index && dragStop?.id === stop.id,
+                          'drop-above': dropAt?.day === activeBlock.index && dropAt?.index === stopIndex && dropAt?.before === true,
+                          'drop-below': dropAt?.day === activeBlock.index && dropAt?.index === stopIndex && dropAt?.before === false,
+                        }"
+                        draggable="true"
+                        @dragstart="onStopDragStart($event, activeBlock.index, stop.id)"
+                        @dragover="onStopDragOver($event, activeBlock.index, stopIndex)"
+                        @drop="onStopDrop($event, activeBlock.index, stopIndex)"
+                        @dragend="onStopDragEnd()"
+                        @mouseenter="highlightStopMarker(stop.id)"
+                        @mouseleave="highlightStopMarker(null)"
+                        @click="openPoiPanel(activeBlock.index, stop.id)"
+                      >
+                        <div class="st-photo">
+                          <img v-if="photoOf(stop)" :src="photoOf(stop)" :alt="stop.name" loading="lazy" referrerpolicy="no-referrer" />
+                          <span v-else class="st-photo-ph"><AppIcon :name="stop.kind === 'transport' ? 'bus' : stop.kind" :size="22" /></span>
+                        </div>
+                        <div class="st-info">
+                          <div class="st-head">
+                            <span v-if="stop.startTime" class="st-time">{{ stop.startTime }}</span>
+                            <span class="st-name">{{ stop.name }}</span>
+                            <span class="st-cat">{{ KIND_LABELS[stop.kind] }}</span>
+                            <button
+                              class="st-more"
+                              type="button"
+                              aria-label="更多操作"
+                              :class="{ on: menuStop?.id === stop.id }"
+                              @click.stop="menuStop = menuStop?.id === stop.id ? null : { day: activeBlock.index, id: stop.id }; movingStop = null"
+                            >
+                              <AppIcon name="more" :size="14" />
+                            </button>
+                          </div>
+                          <p class="st-line">
+                            <span v-if="stop.minutes !== undefined">建议玩 {{ stayLabel(stop.minutes) }}</span>
+                            <span v-if="openTimeOf(stop)" class="st-sep">｜ {{ openTimeOf(stop) }}</span>
+                          </p>
+                          <p v-if="stop.cost !== undefined" class="st-cost">{{ stop.cost === 0 ? '免费' : yuan(stop.cost) }}</p>
+                          <p v-if="stop.bookingNote" class="st-booking"><AppIcon name="alert" :size="13" /><span class="st-booking-txt">{{ stop.bookingNote }}</span></p>
+
+                          <div v-if="menuStop?.id === stop.id" class="st-menu" @click.stop>
+                            <button type="button" @click="openEdit(activeBlock.index, stop.id); menuStop = null">编辑</button>
+                            <button type="button" :disabled="stopIndex === 0" @click="moveStopBy(activeBlock.index, stop.id, -1)">上移</button>
+                            <button type="button" :disabled="stopIndex === activeBlock.day.stops.length - 1" @click="moveStopBy(activeBlock.index, stop.id, 1)">下移</button>
+                            <button type="button" @click="movingStop = { day: activeBlock.index, id: stop.id }; menuStop = null">移到某一天</button>
+                            <button type="button" class="danger" @click="confirmStop = { day: activeBlock.index, id: stop.id, name: stop.name }; menuStop = null">删除</button>
+                          </div>
+
+                          <div v-if="movingStop?.id === stop.id" class="st-menu move-pop" @click.stop>
+                            <button v-for="(day, dayIndex) in trip.days" :key="dayIndex" type="button" :disabled="dayIndex === movingStop.day" @click="moveStopToDay(movingStop.day, stop.id, dayIndex)">
+                              第 {{ dayIndex + 1 }} 天<template v-if="dayIndex === movingStop.day">（当前）</template>
+                            </button>
+                            <button type="button" class="new-day" @click="moveStopToDay(movingStop.day, stop.id, trip.days.length)">＋ 新增一天并移入</button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
 
                 <button class="add-stop" type="button" @click="openAddPanel(activeBlock.index)"><AppIcon name="plus" :size="13" />添加站点</button>
               </div>
@@ -1464,6 +1748,9 @@ onMounted(load);
     @confirm="reloadAfterConflict()"
     @cancel="saveState = 'idle'"
   />
+  <Transition name="poi-slide">
+    <PoiPanel v-if="poiPanelData" :stop="poiPanelData.stop" :place="poiPanelData.place" :place-loading="poiPanelData.placeLoading" :city="poiPanelData.city" @close="poiPanel = null" />
+  </Transition>
 </template>
 
 <style scoped>
@@ -1811,13 +2098,13 @@ onMounted(load);
 
 /* 收起对话后：左栏消失，详情照常，地图明显变宽 */
 .mid {
-  flex: 20 1 0;
+  flex: 18 1 0;
   min-width: 360px;
   transition: flex-basis 0.2s ease;
 }
 
 .map {
-  flex: 28 1 0;
+  flex: 30 1 0;
   min-width: 360px;
   position: relative;
   padding: 0;
@@ -2467,13 +2754,132 @@ onMounted(load);
   padding-bottom: 10px;
 }
 
+/* 卡片统一高度：图片和信息区都固定 78px，文字超出截断（备注看详情面板） */
 .st-card {
   border: 1px solid var(--line2);
   border-radius: 11px;
-  padding: 10px 12px;
+  padding: 10px;
   background: #fff;
   transition: 0.14s;
   position: relative;
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  height: 98px;
+}
+
+/* 卡片左侧的地点图 */
+.st-photo {
+  flex: 0 0 92px;
+  width: 92px;
+  height: 78px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f2f5f9;
+}
+
+.st-photo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.st-photo-ph {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #b6c0cd;
+}
+
+.st-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 78px;
+  overflow: hidden;
+}
+
+/* 卡片第二行：建议玩时长 + 开放时间（超长截断） */
+.st-line {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--ink2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.st-sep {
+  color: #c3ccd8;
+}
+
+.st-cost {
+  margin: 2px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 站点之间的建议交通（短途步行，否则驾车；点开看两种方式） */
+.st-leg {
+  margin: 6px 0 6px 12px;
+  padding: 2px 0 2px 13px;
+  border-left: 2px solid #e4e9f1;
+  cursor: pointer;
+  user-select: none;
+}
+
+.st-leg-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ink2);
+}
+
+.st-leg-ic {
+  color: #9aa4b2;
+  display: grid;
+  place-items: center;
+}
+
+.st-leg-txt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.st-leg-chevron {
+  transition: 0.15s;
+  color: #9aa4b2;
+}
+
+.st-leg-chevron.on {
+  transform: rotate(180deg);
+}
+
+.st-leg-more {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 3px;
+  padding-left: 20px;
+}
+
+.st-leg-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #6b7482;
+}
+
+.st-leg .dim {
+  color: #b6c0cd;
 }
 
 .st-card:hover {
@@ -2481,11 +2887,56 @@ onMounted(load);
   box-shadow: 0 4px 14px -8px rgba(24, 39, 75, 0.2);
 }
 
+/* 拖拽排序：源卡半透明，插入位置显示彩色横线 */
+.st-card[draggable='true'] {
+  cursor: grab;
+}
+
+.st-card:active {
+  cursor: grabbing;
+}
+
+.st-card.drag-src {
+  opacity: 0.45;
+}
+
+.st-card.drop-above::before,
+.st-card.drop-below::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--pin, var(--blue));
+  z-index: 1;
+}
+
+.st-card.drop-above::before {
+  top: -7px;
+}
+
+.st-card.drop-below::after {
+  bottom: -7px;
+}
+
+/* 站点详情弹层的滑入滑出 */
+.poi-slide-enter-active,
+.poi-slide-leave-active {
+  transition: 0.22s ease;
+}
+
+.poi-slide-enter-from,
+.poi-slide-leave-to {
+  opacity: 0;
+  transform: translateX(24px);
+}
+
 .st-head {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .st-time {
@@ -2493,12 +2944,17 @@ onMounted(load);
   font-weight: 700;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  flex: none;
 }
 
 .st-name {
   font-size: 13.5px;
   font-weight: 700;
   color: var(--ink);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .st-cat {
@@ -2535,26 +2991,20 @@ onMounted(load);
   line-height: 1.6;
 }
 
-.st-meta {
-  display: flex;
-  gap: 12px;
-  margin-top: 7px;
-  font-size: 11.5px;
-  color: var(--ink2);
-}
-
-.st-meta b {
-  font-weight: 700;
-  color: var(--ink);
-}
-
 .st-booking {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin: 7px 0 0;
+  margin: 4px 0 0;
   font-size: 11.5px;
   color: var(--amber);
+}
+
+.st-booking-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .st-menu {

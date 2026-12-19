@@ -486,6 +486,7 @@ a:focus-visible,
   text-shadow: 0 0 2px #fff, 0 0 3px #fff, 1px 1px 2px #fff, -1px -1px 2px #fff;
 }
 
+/* 站点标记：气球形大头针（彩色圆片 + 白圈 + 同色数字 + 下沿尖角），名称挂在标记下方 */
 .stop-marker {
   position: relative;
   width: 30px;
@@ -493,27 +494,57 @@ a:focus-visible,
   cursor: pointer;
 }
 
-.stop-marker .num {
+.stop-marker .pin {
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 26px;
-  height: 26px;
+  inset: 0;
   border-radius: 50%;
-  background: var(--pin, var(--blue));
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
+  background: var(--pin, #62abe0);
+  border: 1px solid rgba(255, 255, 255, 0.9);
   display: grid;
   place-items: center;
-  border: 2px solid #fff;
-  box-shadow: 0 3px 8px -2px rgba(24, 39, 75, 0.45);
+  filter: drop-shadow(0 2px 3px rgba(24, 39, 75, 0.35));
+  transform-origin: 50% 50%;
+}
+
+.stop-marker .pin::before {
+  content: '';
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.stop-marker .pin::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border: 6px solid transparent;
+  border-top: 7px solid var(--pin, #62abe0);
+  border-bottom: 0;
+}
+
+.stop-marker .num {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -54%);
+  color: var(--pin, #2a6fc2);
+  font-size: 12.5px;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .stop-marker .name {
   position: absolute;
-  left: 33px;
-  top: 4px;
+  left: 50%;
+  top: 37px;
+  transform: translateX(-50%);
   font-size: 11px;
   font-weight: 600;
   color: #3a4150;
@@ -522,7 +553,31 @@ a:focus-visible,
   text-shadow: 0 0 2px #fff, 0 0 3px #fff, 1px 1px 2px #fff, -1px -1px 2px #fff;
 }
 
-.stop-marker:hover .num,
-.stop-marker.active .num {
-  transform: scale(1.12);
+.stop-marker:hover .pin,
+.stop-marker.hot .pin {
+  transform: scale(1.35);
+}
+
+/* 时间线悬停/点击联动：放大并左右晃动提示 */
+.stop-marker.hot .pin {
+  animation: marker-shake 0.55s ease-in-out;
+}
+
+@keyframes marker-shake {
+  0%,
+  100% {
+    transform: scale(1.35) rotate(0deg);
+  }
+  20% {
+    transform: scale(1.35) translateX(-3px) rotate(-9deg);
+  }
+  40% {
+    transform: scale(1.35) translateX(3px) rotate(9deg);
+  }
+  60% {
+    transform: scale(1.35) translateX(-2px) rotate(-6deg);
+  }
+  80% {
+    transform: scale(1.35) translateX(2px) rotate(6deg);
+  }
 }

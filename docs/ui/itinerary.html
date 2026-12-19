@@ -56,8 +56,8 @@ button{font-family:inherit;color:inherit}
 .body{flex:1 1 auto;display:flex;gap:8px;padding:8px;min-height:0;overflow:hidden}
 .col{background:var(--card);border:1px solid var(--line);border-radius:12px;display:flex;flex-direction:column;min-height:0;overflow:hidden;box-shadow:var(--shadow-sm)}
 .chat{flex:19 1 0;min-width:320px;transition:flex-basis .2s ease,min-width .2s ease,opacity .2s ease,border-width .2s ease,border-color .2s ease}
-.mid{flex:20 1 0;min-width:360px;transition:flex-basis .2s ease}
-.map{flex:28 1 0;min-width:360px;position:relative;padding:0;transition:min-width .2s ease}
+.mid{flex:18 1 0;min-width:360px;transition:flex-basis .2s ease}
+.map{flex:30 1 0;min-width:360px;position:relative;padding:0;transition:min-width .2s ease}
 .body.chat-collapsed .chat{flex:0 0 0px;min-width:0;opacity:0;border-width:0;pointer-events:none}
 .chat-mini{position:fixed;left:16px;bottom:16px;z-index:60;width:320px;background:#fff;border:1px solid var(--line2);border-radius:14px;box-shadow:0 12px 30px -12px rgba(24,39,75,.35);overflow:hidden}
 .chat-mini-head{display:none;align-items:center;justify-content:space-between;padding:10px 12px 4px}
@@ -157,21 +157,33 @@ button{font-family:inherit;color:inherit}
 .day-block.d2 .num{background:var(--purple)}
 .rail .vline{flex:1 1 auto;width:2px;background:#e4e9f1;margin:3px 0;min-height:14px}
 .st-body{flex:1 1 auto;min-width:0;padding-bottom:4px}
-.st-card{border:1px solid var(--line2);border-radius:11px;padding:10px 12px;background:#fff;transition:.14s}
+/* 卡片统一高度：图片和信息区固定 78px，文字超长截断（备注看详情面板） */
+.st-card{border:1px solid var(--line2);border-radius:11px;padding:10px;background:#fff;transition:.14s;display:flex;gap:10px;align-items:stretch;height:98px;cursor:pointer}
 .st-card:hover{border-color:var(--blue-line);box-shadow:0 4px 14px -8px rgba(24,39,75,.2)}
-.st-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.st-time{font-size:12.5px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
-.st-name{font-size:13.5px;font-weight:700;color:var(--ink)}
-.st-cat{font-size:11px;font-weight:600;color:var(--blue-d);background:var(--blue-soft);border-radius:5px;padding:1px 6px}
+.st-photo{flex:0 0 92px;width:92px;height:78px;border-radius:8px;overflow:hidden;background:#f2f5f9}
+.st-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.st-photo-ph{width:100%;height:100%;display:grid;place-items:center;color:#b6c0cd}
+.st-info{flex:1 1 auto;min-width:0;height:78px;overflow:hidden}
+.st-head{display:flex;align-items:center;gap:8px;flex-wrap:nowrap}
+.st-time{font-size:12.5px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums;flex:none}
+.st-name{font-size:13.5px;font-weight:700;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-cat{font-size:11px;font-weight:600;color:var(--blue-d);background:var(--blue-soft);border-radius:5px;padding:1px 6px;flex:none}
 .day-block.d2 .st-cat{color:#6a3fd0;background:var(--purple-soft)}
-.st-more{margin-left:auto;border:0;background:transparent;color:#9aa4b2;cursor:pointer;font-size:14px;letter-spacing:1px;padding:0 2px;border-radius:5px}
+.st-more{margin-left:auto;border:0;background:transparent;color:#9aa4b2;cursor:pointer;font-size:14px;letter-spacing:1px;padding:0 2px;border-radius:5px;flex:none}
 .st-more:hover{background:#f4f6fa}
-.st-desc{font-size:12px;color:#6b7482;margin-top:5px;line-height:1.6}
-.st-meta{display:flex;gap:12px;margin-top:7px;font-size:11.5px;color:var(--ink2)}
-.st-meta b{font-weight:700;color:var(--ink)}
-.transport-line{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);padding:6px 0 6px 2px}
-.transport-line .ti{color:#9aa4b2;display:grid;place-items:center}
-.transport-line .dash{width:16px;height:1px;background:#dfe4ec}
+/* 卡片第二行：建议玩时长 + 开放时间（超长截断） */
+.st-line{margin:4px 0 0;font-size:11.5px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-line .sep{color:#c3ccd8}
+.st-cost{margin:2px 0 0;font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st-booking{display:flex;align-items:center;gap:5px;margin:4px 0 0;font-size:11.5px;color:var(--amber)}
+/* 站点之间的建议交通（短途步行，否则驾车；点开看两种方式） */
+.transport-line{margin:6px 0 6px 12px;padding:2px 0 2px 13px;border-left:2px solid #e4e9f1;color:var(--ink2);display:block}
+.transport-line .ti{color:#9aa4b2;display:inline-grid;place-items:center;margin-right:6px;vertical-align:-2px}
+.transport-line .tmode{font-size:11.5px;display:inline-flex;align-items:center;gap:4px}
+.transport-line .tchev{color:#9aa4b2;margin-left:2px}
+.transport-line.open .tchev{transform:rotate(180deg)}
+.transport-line .tmore{display:block;margin-top:3px;padding-left:20px}
+.transport-line .trow{display:flex;align-items:center;gap:5px;font-size:11.5px;color:#6b7482}
 .add-stop{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;border:1px dashed #cdd6e3;background:#fbfcfe;border-radius:10px;color:var(--blue-d);font-size:12.5px;font-weight:600;padding:9px;cursor:pointer;margin-top:6px}
 .add-stop:hover{border-color:var(--blue);background:var(--blue-soft)}
 .day-free{font-size:12px;color:var(--muted);padding:6px 0 2px 2px;font-style:normal}
@@ -236,9 +248,9 @@ button{font-family:inherit;color:inherit}
 .seg.day button.on{background:#20242e}
 .map-canvas{position:absolute;inset:0;overflow:hidden;border-radius:12px;background:#f7fbfe}
 .map-canvas svg{width:100%;height:100%;display:block}
-.pin{cursor:pointer}
+.pin{cursor:pointer}.pin .balloon{transition:transform .15s}.pin:hover .balloon{transform:scale(1.2)}
 .pin circle{transition:opacity .2s}
-.pin .pin-label{font-size:11px;fill:#3a4150;font-weight:600;paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round}
+.pin .pin-label{font-size:11px;fill:#3a4150;font-weight:600;paint-order:stroke;stroke:#ffffff;stroke-width:3px;stroke-linejoin:round;text-anchor:middle}
 .pin .hit{fill:transparent}
 .map-canvas.show-d1 .pin-d2,.map-canvas.show-d2 .pin-d1{opacity:.4}
 .route{transition:opacity .25s;opacity:0}
@@ -551,31 +563,25 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
         <text x="94" y="210" text-anchor="middle" font-size="11" fill="#4c9166" font-weight="600" style="letter-spacing:.06em">西溪湿地</text>
 
         <!-- Day 2 pins (north / canal, purple) -->
-        <g class="pin pin-d2" data-name="中国京杭大运河博物馆" data-cat="景点" data-price="免费" data-hours="09:00–16:30" data-addr="拱墅区运河文化广场" transform="translate(150,175)">
-          <circle class="hit" r="20"/><circle r="12" fill="#8a5cf0" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">1</text><text x="16" y="4" class="pin-label">运河博物馆</text>
+        <g class="pin pin-d2" data-name="中国京杭大运河博物馆" data-cat="景点" data-price="免费" data-hours="09:00–16:30" data-addr="拱墅区运河文化广场" transform="translate(150,175)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#8a5cf0" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#8a5cf0" font-size="11.5" font-weight="800">1</text><path d="M-5,27 L0,37 L5,27 Z" fill="#8a5cf0" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">运河博物馆</text>
         </g>
-        <g class="pin pin-d2" data-name="小河直街" data-cat="景点" data-price="免费" data-hours="全天开放" data-addr="拱墅区小河直街" transform="translate(265,150)">
-          <circle class="hit" r="20"/><circle r="12" fill="#8a5cf0" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">2</text><text x="16" y="4" class="pin-label">小河直街</text>
+        <g class="pin pin-d2" data-name="小河直街" data-cat="景点" data-price="免费" data-hours="全天开放" data-addr="拱墅区小河直街" transform="translate(265,150)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#8a5cf0" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#8a5cf0" font-size="11.5" font-weight="800">2</text><path d="M-5,27 L0,37 L5,27 Z" fill="#8a5cf0" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">小河直街</text>
         </g>
         <g class="pin pin-d2" data-name="拱宸桥" data-cat="景点" data-price="免费" data-hours="全天开放" data-addr="拱墅区桥弄街" transform="translate(358,188)">
           <circle class="hit" r="20"/><circle r="12" fill="#8a5cf0" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">3</text><text x="-16" y="4" text-anchor="end" class="pin-label">拱宸桥</text>
         </g>
 
         <!-- Day 1 pins (West Lake, blue) -->
-        <g class="pin pin-d1" data-name="断桥残雪" data-cat="景点" data-price="免费" data-hours="全天开放" data-addr="西湖区北山街" transform="translate(230,360)">
-          <circle class="hit" r="20"/><circle r="12" fill="#2b6ef2" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">1</text><text x="16" y="4" class="pin-label">断桥残雪</text>
+        <g class="pin pin-d1" data-name="断桥残雪" data-cat="景点" data-price="免费" data-hours="全天开放" data-addr="西湖区北山街" transform="translate(230,360)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#2b6ef2" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#2b6ef2" font-size="11.5" font-weight="800">1</text><path d="M-5,27 L0,37 L5,27 Z" fill="#2b6ef2" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">断桥残雪</text>
         </g>
         <g class="pin pin-d1" data-name="平湖秋月茶楼" data-cat="美食" data-price="人均 ¥65" data-hours="09:00–21:00" data-addr="西湖区孤山路" transform="translate(140,392)">
           <circle class="hit" r="20"/><circle r="12" fill="#2b6ef2" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">2</text><text x="-16" y="4" text-anchor="end" class="pin-label">平湖秋月茶楼</text>
         </g>
-        <g class="pin pin-d1" data-name="灵隐寺" data-cat="景点" data-price="门票 ¥45" data-hours="07:30–18:00" data-addr="西湖区法云弄1号" transform="translate(66,486)">
-          <circle class="hit" r="20"/><circle r="12" fill="#2b6ef2" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">3</text><text x="16" y="4" class="pin-label">灵隐寺</text>
+        <g class="pin pin-d1" data-name="灵隐寺" data-cat="景点" data-price="门票 ¥45" data-hours="07:30–18:00" data-addr="西湖区法云弄1号" transform="translate(66,486)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#2b6ef2" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#2b6ef2" font-size="11.5" font-weight="800">3</text><path d="M-5,27 L0,37 L5,27 Z" fill="#2b6ef2" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">灵隐寺</text>
         </g>
-        <g class="pin pin-d1" data-name="雷峰塔" data-cat="景点" data-price="门票 ¥40" data-hours="08:00–20:00" data-addr="西湖区南山路15号" transform="translate(210,656)">
-          <circle class="hit" r="20"/><circle r="12" fill="#2b6ef2" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">4</text><text x="16" y="4" class="pin-label">雷峰塔</text>
+        <g class="pin pin-d1" data-name="雷峰塔" data-cat="景点" data-price="门票 ¥40" data-hours="08:00–20:00" data-addr="西湖区南山路15号" transform="translate(210,656)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#2b6ef2" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#2b6ef2" font-size="11.5" font-weight="800">4</text><path d="M-5,27 L0,37 L5,27 Z" fill="#2b6ef2" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">雷峰塔</text>
         </g>
-        <g class="pin pin-d1" data-name="河坊街" data-cat="美食" data-price="人均 ¥80" data-hours="全天开放" data-addr="上城区河坊街" transform="translate(300,596)">
-          <circle class="hit" r="20"/><circle r="12" fill="#2b6ef2" stroke="#fff" stroke-width="2"/><text y="4" text-anchor="middle" fill="#fff" font-size="11" font-weight="700">5</text><text x="16" y="4" class="pin-label">河坊街</text>
+        <g class="pin pin-d1" data-name="河坊街" data-cat="美食" data-price="人均 ¥80" data-hours="全天开放" data-addr="上城区河坊街" transform="translate(300,596)"><circle class="hit" r="24"/><g class="balloon" transform="translate(-15,-19)"><circle r="15" fill="#2b6ef2" stroke="#fff" stroke-width="1.2"/><circle r="10.5" fill="#fff"/><text y="4" text-anchor="middle" fill="#2b6ef2" font-size="11.5" font-weight="800">5</text><path d="M-5,27 L0,37 L5,27 Z" fill="#2b6ef2" stroke="#fff" stroke-width="1" stroke-linejoin="round"/></g><text y="38" text-anchor="middle" class="pin-label">河坊街</text>
         </g>
       </svg>
     </div>
@@ -700,22 +706,22 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
   var days = [
     {
       date:'12月8日 · 周二', title:'第 1 天 · 西湖环线与南山路', freeNote:'',
-      trans:['步行 15 分钟 · 约 1.1 公里','公交 7路 · 约 30 分钟','公交 7路 · 约 25 分钟','步行 10 分钟 · 约 800 米'],
+      trans:['步行约 15 分钟 · 1.1 公里','驾车约 6 分钟 · 2.3 公里','驾车约 5 分钟 · 1.8 公里','步行约 10 分钟 · 800 米'],
       list:[
-        {t:'09:00',name:'断桥残雪',cat:'景点',desc:'西湖十景之首，清晨漫步最是清幽',price:'免费',fee:0,stay:'约 40 分钟',stayMin:40},
-        {t:'09:55',name:'平湖秋月茶楼',cat:'美食',desc:'湖畔老茶楼，一壶龙井配杭帮菜',price:'人均 ¥65',fee:65,stay:'约 90 分钟',stayMin:90},
-        {t:'11:55',name:'灵隐寺',cat:'景点',desc:'千年古刹，飞来峰造像不可错过',price:'门票 ¥45',fee:45,stay:'约 2 小时',stayMin:120},
-        {t:'16:00',name:'雷峰塔',cat:'景点',desc:'登塔远眺西湖全景，日落尤佳',price:'门票 ¥40',fee:40,stay:'约 60 分钟',stayMin:60},
-        {t:'17:30',name:'河坊街',cat:'美食',desc:'老字号云集，边逛边尝杭式小吃',price:'人均 ¥80',fee:80,stay:'约 2 小时',stayMin:120}
+        {t:'09:00',name:'断桥残雪',cat:'景点',price:'免费',fee:0,stay:'40 分钟',stayMin:40,open:'24小时营业'},
+        {t:'09:55',name:'平湖秋月茶楼',cat:'美食',price:'人均 ¥65',fee:65,stay:'1 小时 30 分钟',stayMin:90,open:'10:00-22:00'},
+        {t:'11:55',name:'灵隐寺',cat:'景点',price:'门票 ¥45',fee:45,stay:'2 小时',stayMin:120,open:'07:30-18:00',booking:'需要提前在官方渠道预约'},
+        {t:'16:00',name:'雷峰塔',cat:'景点',price:'门票 ¥40',fee:40,stay:'1 小时',stayMin:60,open:'08:00-19:00'},
+        {t:'17:30',name:'河坊街',cat:'美食',price:'人均 ¥80',fee:80,stay:'2 小时',stayMin:120,open:'全天营业'}
       ]
     },
     {
       date:'12月9日 · 周三', title:'第 2 天 · 运河晨雾与老街慢走', freeNote:'下午留空 · 可自由活动或临时加站',
-      trans:['步行 12 分钟 · 约 900 米','步行 8 分钟 · 约 600 米'],
+      trans:['步行约 12 分钟 · 900 米','步行约 8 分钟 · 600 米'],
       list:[
-        {t:'09:00',name:'中国京杭大运河博物馆',cat:'景点',desc:'了解运河千年漕运与市井史',price:'免费',fee:0,stay:'约 90 分钟',stayMin:90},
-        {t:'11:00',name:'小河直街',cat:'景点',desc:'运河边的慢生活老街，照相好去处',price:'免费',fee:0,stay:'约 60 分钟',stayMin:60},
-        {t:'11:50',name:'拱宸桥',cat:'景点',desc:'京杭大运河地标古桥，桥上望船来船往',price:'免费',fee:0,stay:'约 40 分钟',stayMin:40}
+        {t:'09:00',name:'中国京杭大运河博物馆',cat:'景点',price:'免费',fee:0,stay:'1 小时 30 分钟',stayMin:90,open:'09:00-16:30 · 周一闭馆'},
+        {t:'11:00',name:'小河直街',cat:'景点',price:'免费',fee:0,stay:'1 小时',stayMin:60,open:'全天开放'},
+        {t:'11:50',name:'拱宸桥',cat:'景点',price:'免费',fee:0,stay:'40 分钟',stayMin:40,open:'全天开放'}
       ]
     }
   ];
@@ -737,20 +743,35 @@ textarea.input{resize:vertical;min-height:58px;line-height:1.6}
     var d = days[dayIdx], list = d.list, out = '';
     list.forEach(function(s, i){
       var timeHtml = s.t ? '<span class="st-time">'+esc(s.t)+'</span>' : '';
-      var metaParts = [];
-      if(s.price) metaParts.push('<span><b>'+esc(s.price)+'</b></span>');
-      if(s.stay) metaParts.push('<span>建议停留 <b>'+esc(s.stay)+'</b></span>');
-      var metaHtml = metaParts.length ? '<div class="st-meta">'+metaParts.join('')+'</div>' : '';
-      var descHtml = s.desc ? '<div class="st-desc">'+esc(s.desc)+'</div>' : '';
+      var lineParts = [];
+      if(s.stay) lineParts.push('建议玩 '+esc(s.stay));
+      if(s.open) lineParts.push('<span class="sep">｜ </span>'+esc(s.open));
+      var lineHtml = lineParts.length ? '<div class="st-line">'+lineParts.join('')+'</div>' : '';
+      var costHtml = s.fee === 0 ? '<div class="st-cost">免费</div>' : (s.price ? '<div class="st-cost">'+esc(s.price)+'</div>' : '');
+      var bookingHtml = s.booking ? '<div class="st-booking"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M12 3l9 16H3z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 9v4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="16.4" r="1" fill="currentColor"/></svg><span>'+esc(s.booking)+'</span></div>' : '';
+      var photoHtml = s.img
+        ? '<div class="st-photo"><img src="'+esc(s.img)+'" alt="'+esc(s.name)+'" loading="lazy"/></div>'
+        : '<div class="st-photo"><div class="st-photo-ph"><svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M3 18l5-12 4 6 3-4 6 10z" fill="#b6c0cd"/></svg></div></div>';
       out += '<div class="station">'
         + '<div class="rail"><span class="num">'+(i+1)+'</span>'+(i<list.length-1?'<span class="vline"></span>':'')+'</div>'
         + '<div class="st-body"><div class="st-card">'
-        +   '<div class="st-head">'+timeHtml+'<span class="st-name">'+esc(s.name)+'</span>'+(s.cat?'<span class="st-cat">'+esc(s.cat)+'</span>':'')+'<button class="st-more" type="button" data-day="'+dayIdx+'" data-idx="'+i+'" aria-label="更多">···</button></div>'
-        +   descHtml + metaHtml
+        +   photoHtml
+        +   '<div class="st-info">'
+        +     '<div class="st-head">'+timeHtml+'<span class="st-name">'+esc(s.name)+'</span>'+(s.cat?'<span class="st-cat">'+esc(s.cat)+'</span>':'')+'<button class="st-more" type="button" data-day="'+dayIdx+'" data-idx="'+i+'" aria-label="更多">···</button></div>'
+        +     lineHtml + costHtml + bookingHtml
+        +   '</div>'
         + '</div>';
       if(i < list.length-1){
-        var txt = (d.trans && d.trans[i]) || '步行 · 约 10 分钟';
-        out += '<div class="transport-line">'+transIcon()+'<span class="dash"></span>'+txt+'</div>';
+        var txt = (d.trans && d.trans[i]) || '步行约 10 分钟 · 800 米';
+        var chev = '<svg class="tchev" width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        if(i === 0){
+          // 第一段默认展开，演示“两种方式”的展开态
+          out += '<div class="transport-line open">'+transIcon()+'<span class="tmode">'+esc(txt)+chev+'</span>'
+            + '<div class="tmore"><div class="trow">'+transIcon()+'步行约 15 分钟 · 1.1 公里</div><div class="trow"><svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M5 12l1.6-4.2A2 2 0 018.5 6.5h7a2 2 0 011.9 1.3L19 12M4.5 12h15a1 1 0 011 1v4.5h-2.6M3.5 17.5v-4.5a1 1 0 011-1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="7.2" cy="17.4" r="1.7" stroke="currentColor" stroke-width="1.6"/><circle cx="16.8" cy="17.4" r="1.7" stroke="currentColor" stroke-width="1.6"/></svg>驾车约 4 分钟 · 1.4 公里</div></div>'
+            + '</div>';
+        } else {
+          out += '<div class="transport-line">'+transIcon()+'<span class="tmode">'+esc(txt)+chev+'</span></div>';
+        }
       }
       out += '</div></div>';
     });
